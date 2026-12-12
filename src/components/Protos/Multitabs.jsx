@@ -63,13 +63,15 @@ export const MultiTab = ({
           </button>
         ))}
       </nav>
-      <div
-        key={activeTab}
-        className={`h-full ${preventViewScroll ? "overflow-hidden" : " overflow-y-auto"
-          } p-1`}
-      >
-        {tabs[activeTab].content}
-      </div>
+      {tabs.map((tab, index) => (
+        <div
+          key={index}
+          style={{ display: index === activeTab ? "block" : "none" }}
+          className={`h-full ${preventViewScroll ? "overflow-hidden" : " overflow-y-auto"} p-1`}
+        >
+          {tab.content}
+        </div>
+      ))}
     </section>
   );
 };

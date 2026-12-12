@@ -56,10 +56,11 @@ import { ShowIf } from "@/components/ShowIf";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNormal } from "@/hooks/useNormal";
 import { InfinitelyEvents } from "@/constants/infinitelyEvents";
-import { Icons } from "../Icons/Icons";
-import { Wordpress } from "../Protos/wordpress/Wordpress";
+
 import { toast } from "react-toastify";
 import { ToastMsgInfo } from "./Protos/ToastMsgInfo";
+import { getCurrentPlan } from "@/api/license.api";
+
 
 export const Blocks = () => {
   const editor = useEditorMaybe();
@@ -452,7 +453,7 @@ export const Blocks = () => {
     );
 
     const newBlocks = advancedSearchSuggestions(
-      (allBlocksForSearch),
+      allBlocksForSearch,
       value.trim(),
       false,
       ["category", "name", "id", "label"],
@@ -473,7 +474,10 @@ export const Blocks = () => {
   };
 
   return (
-    <section ref={animatedRef} className="flex flex-col gap-2 h-full w-full animate-go-to auto-animate">
+    <section
+      ref={animatedRef}
+      className="flex flex-col gap-2 h-full w-full animate-go-to auto-animate"
+    >
       <header className="w-full relative" ref={animatedRefForHeader}>
         <SearchHeader
           search={search}
@@ -490,14 +494,21 @@ export const Blocks = () => {
           isNeedReload={isSymbolsNeedReload}
           onReload={reloadSymbols}
         />
-       
       </header>
 
       <Accordion>
         <ShowIf condition={Object.keys(blocksAtom).length}>
           {Object.keys(blocksAtom).map((ctg, i) => {
             return (
-              <AccordionItem title={ctg} key={i}>
+              <AccordionItem
+                title={ctg}
+                key={i}
+                // disabled={
+                //   !getCurrentPlan()
+                //   .features.blocks.map((f) => f.toLowerCase())
+                //   .includes(ctg.toLowerCase())
+                // }
+              >
                 <ShowIf condition={blocksAtom[ctg]?.length}>
                   <DetailsForBlocks blocks={blocksAtom[ctg]} />
                 </ShowIf>

@@ -14,6 +14,7 @@ export const killGsapMotionTool = (editor) => {
     editor,
     commandName: `run:kill-gsap-motion`,
     forAll: true,
+    id: "kill-gsap-motion-tool",
     cond: ()=>{
       const attrs = editor.getSelected().getAttributes()
       return Boolean(attrs[motionId] || attrs[mainMotionId])

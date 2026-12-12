@@ -64,13 +64,25 @@ export const dispatchVMount = (el) => {
  * @param {{title:string , JSXModal:import('react').JSX}} param0
  * @returns
  */
-export const openCustomModal = ({ title, JSXModal, width, height }) => {
+export const openCustomModal = ({
+  title,
+  JSXModal,
+  width,
+  height,
+  mcpId,
+  mcpTitle,
+  mcpCommand,
+}) => {
   return new CustomEvent("open:custom:modal", {
     detail: {
       title,
       JSXModal,
       width,
       height,
+      // Stable, serializable metadata only. Never expose JSXModal to MCP.
+      mcpId: typeof mcpId === "string" ? mcpId : "",
+      mcpTitle: typeof mcpTitle === "string" ? mcpTitle : "",
+      mcpCommand: typeof mcpCommand === "string" ? mcpCommand : "",
     },
   });
 };

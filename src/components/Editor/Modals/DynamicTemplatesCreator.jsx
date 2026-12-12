@@ -113,6 +113,7 @@ export const DynamicTemplatesCreator = () => {
     <main className="flex flex-col gap-2 h-[400px]">
       <header className="flex p-2 bg-surface-tertiary gap-2 rounded-lg w-full">
         <Input
+          data-mcp-control="dynamicTemplateCreator.name"
           autoFocus
           value={templateName}
           className="bg-surface-secondary w-full"
@@ -121,7 +122,7 @@ export const DynamicTemplatesCreator = () => {
             setTemplateName(ev.target.value);
           }}
         />
-        <Button onClick={createDynmaicTemplate}>Create</Button>
+        <Button data-mcp-control="dynamicTemplateCreator.create" onClick={createDynmaicTemplate}>Create</Button>
       </header>
 
       {!!tempSrc && (

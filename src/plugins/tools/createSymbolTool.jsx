@@ -15,11 +15,14 @@ export const createSymbolTool = (editor) => {
     cond: !symbolInfo.isSymbol,
     commandCallback: (ed) => {
       ed.runCommand("open:custom:modal", {
+        mcpId: "symbolCreator",
+        mcpCommand: "open:symbols:modal",
         title: <ModalTitle icon={Icons.components('white')} title={`Create Symbol (Global Component)`} />,
         JSXModal: <ReusableSympol editor={ed} />,
       });
     },
     label: editorIcons.reuseable,
+    id:`create-symbol-tool`,
     commandName: "open:symbols:modal",
     editor: editor,
   });

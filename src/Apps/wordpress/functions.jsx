@@ -2,6 +2,9 @@ import {
   buildWpHeaderScripts,
   buildWpScripts,
   buildWpStyles,
+  getExternalWpScriptConfigs,
+  getUploadMimeType,
+  isExternalManagedScript,
 } from "@/constants/shared";
 import {
   fileNameToMediaSlug,
@@ -26,26 +29,55 @@ import {
 } from "lodash";
 import mime from "mime";
 
+
+import {
+  normalizeWpSiteUrl,
+  wpBasicAuthHeader,
+} from "../../../mcp/src/wordpress-contract.js";
+
 /**
  * Build a WordPress "Basic" Authorization header value from stored WP credentials.
+ *
+ * Delegates to the shared WordPress contract (mcp/src/wordpress-contract.js)
+ * so the builder and the MCP server use one auth implementation; the runtime
+ * encoder resolves to the browser's `btoa` here, matching the legacy behavior.
  *
  * @param {import('@/helpers/types').Wp_Meta} wp_meta - Connection meta for the target site (username + application password).
  * @returns {string} A `Basic <base64>` string ready to use as an `Authorization` header.
  */
 export function createWpToken(wp_meta) {
-  return `Basic ${btoa(`${wp_meta.username}:${wp_meta.app_password}`)}`;
+  return wpBasicAuthHeader(wp_meta);
 }
 
 /**
  * Build a full REST URL for a WordPress site from its stored meta.
  *
+ * Delegates to the shared WordPress contract; the shared implementation
+ * preserves the builder's `http://` default for bare hosts (Laragon/.test
+ * dev sites) via the contract's `insecureDefault` option.
+ *
  * @param {import('@/helpers/types').Wp_Meta} wp_meta - Connection meta containing `website_url`.
- * @param {string} [endpoint="wp/v2"] - REST namespace to target (e.g. `"wp/v2"`, `"infinitely-api/v1"`).
- * @returns {string} Full `https://<site>/wp-json/<endpoint>` URL.
+ * @param {string} [endpoint="wp/v2"] - REST namespace to target (e.g. `"wp/v2"`, the Infinitely plugin namespace).
+ * @returns {string} Full `<site>/wp-json/<endpoint>` URL.
  */
-export function createWebsiteLink(wp_meta, endpoint = `wp/v2`) {
-  return `${wp_meta.website_url}/wp-json/${endpoint}`;
+export function createWebsiteLink(wp_meta = {}, endpoint = `wp/v2`) {
+  return `${normalizeWpWebsiteUrl(wp_meta.website_url)}/wp-json/${endpoint}`;
 }
+
+const PROBE_TIMEOUT_MS = 5000;
+
+/**
+ * Strip trailing slashes and make sure a bare host becomes a usable origin.
+ *
+ * Delegates to the shared WordPress contract with `insecureDefault: true`,
+ * which reproduces this builder's legacy bare-host behavior (`http://`) while
+ * the MCP server defaults bare hosts to `https://` - one implementation, two
+ * intentional presets.
+ */
+export function normalizeWpWebsiteUrl(website_url = "") {
+  return normalizeWpSiteUrl(website_url, { insecureDefault: true });
+}
+
 
 /**
  * Normalize a raw WP REST "media" object into the flat shape used across the app.
@@ -127,7 +159,7 @@ export async function wp_upload_file({
 
   formData.append(
     "mime_type",
-    mime.getType(file.name) || "application/octet-stream",
+    getUploadMimeType(file.name, mime.getType(file.name)),
   );
 
   const response = await fetch(`${createWebsiteLink(wp_meta)}/media`, {
@@ -142,8 +174,11 @@ export async function wp_upload_file({
   });
 
   if (!response.ok) {
-    console.error("Upload failed:", await response.json(), file.name);
-    return;
+    const errorText = await response.text();
+    console.error("Upload failed:", response.status, errorText, file.name);
+    throw new Error(
+      `Failed to upload ${file.name}: ${response.status} ${errorText}`,
+    );
   }
 
   const media = await response.json();
@@ -299,10 +334,10 @@ export async function wp_get_blob_media_by_slug({ media, projectId }) {
 
   const fileName = media.source_url.split("/").pop();
   const blob = new File([bytes], fileName, {
-    type:
-      json.mime ||
-      mime.default.getType(media.source_url) ||
-      "application/octet-stream",
+    type: getUploadMimeType(
+      media.source_url,
+      json.mime || media.mime_type || mime.getType(media.source_url),
+    ),
   });
 
   return blob;
@@ -568,7 +603,7 @@ export async function wp_upload_multiple_files({
     const wpFileName = `${slug}.${ext}`;
 
     const newFile = new File([file], wpFileName, {
-      type: mime.getType(file.name),
+      type: getUploadMimeType(file.name, mime.getType(file.name), file.type),
     });
 
     formData.append(`files[${slug}]`, newFile);
@@ -643,9 +678,22 @@ export async function wp_upload_multiple_files({
 
     console.log(`media/upload response:`, uploadResult);
 
-    // Normalize media files if present
-    if (uploadResult?.files && isPlainObject(uploadResult.files)) {
-      Object.values(uploadResult.files).forEach(normalizeMedia);
+    // WordPress can return HTTP 200 while reporting per-file failures.
+    // Surface the real server message instead of showing a false success.
+    if (isPlainObject(uploadResult?.files)) {
+      const failedUploads = Object.entries(uploadResult.files)
+        .filter(([, media]) => media?.error)
+        .map(([slug, media]) => `${slug}: ${media.error}`);
+
+      if (failedUploads.length) {
+        throw new Error(failedUploads.join("; "));
+      }
+
+      Object.entries(uploadResult.files).forEach(([slug, media]) => {
+        if (media?.id || media?.source_url) {
+          uploadResult.files[slug] = normalizeMedia(media);
+        }
+      });
     }
   } finally {
     // ── Step 3: RESTORE — always, even if upload failed ──
@@ -1310,7 +1358,13 @@ export async function wp_get_option({ optionName, projectId, wp_meta_data }) {
     },
   );
   const json = await response.json();
-  console.log(`option is : `, json);
+  if (!response.ok) {
+    throw new Error(
+      `Config request failed: ${response.status} ${
+        json?.message || json?.code || ""
+      }`.trim(),
+    );
+  }
   return json;
 }
 
@@ -1478,7 +1532,13 @@ export async function wp_get_header_footer({
   );
 
   const json = await response.json();
-  console.log("option deleted : ", json);
+  if (!response.ok) {
+    throw new Error(
+      `Header/footer request failed: ${response.status} ${
+        json?.message || json?.code || ""
+      }`.trim(),
+    );
+  }
   return json;
 }
 
@@ -1605,6 +1665,65 @@ export async function wp_inf_render_components({
 
   const json = await response.json();
   console.log("option deleted : ", json);
+  return json;
+}
+
+/**
+ * Render one WordPress shortcode for the builder canvas.
+ *
+ * Uses the main plugin's `get-shortcode` endpoint and returns the complete
+ * rendered response as a single HTML string. No CSS/JS splitting is done here.
+ *
+ * @param {object} options
+ * @param {string} options.shortcode Raw shortcode string.
+ * @param {number} options.projectId
+ * @param {number|string} [options.post_id]
+ * @param {string} [options.post_type]
+ * @param {string} [options.save_state]
+ * @returns {Promise<object>} { success, shortcode, html }
+ */
+export async function wp_render_shortcode({
+  shortcode,
+  projectId,
+  post_id,
+  post_type,
+  save_state = "saved",
+}) {
+  if (!shortcode || !projectId) {
+    throw new Error(`Shortcode or project id not founded`);
+  }
+
+  const projectData = await db.projects.get(+projectId);
+  const wp_meta = projectData?.wp_meta;
+
+  const response = await fetch(
+    createWebsiteLink(wp_meta, `infinitely-api/v1/get-shortcode`),
+    {
+      method: "POST",
+      headers: {
+        Authorization: createWpToken(wp_meta),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        shortcode,
+        post_id,
+        post_type,
+        save_state,
+      }),
+    },
+  );
+
+  const json = await response.json().catch(() => ({}));
+
+  if (!response.ok || json?.success === false) {
+    const message =
+      json?.error?.message ||
+      json?.message ||
+      `Shortcode render failed (${response.status})`;
+
+    throw new Error(message);
+  }
+
   return json;
 }
 
@@ -1746,7 +1865,7 @@ export async function wp_get_posts_with_inf_meta({ projectId }) {
   }
 
   const projectData = await db.projects.get(+projectId);
-  const wp_meta = projectData.wp_meta;
+  const wp_meta = projectData?.wp_meta || {};
 
   const response = await fetch(
     createWebsiteLink(wp_meta, `infinitely-api/v1/posts-with-inf-meta`),
@@ -2001,26 +2120,37 @@ export async function wp_update_main_global_files({ data }) {
     }),
   );
 
+  const wpScriptDefinitions = buildWpScripts({
+    projectSetting: data.projectSetting,
+  });
+  const externalScriptConfigs = getExternalWpScriptConfigs({
+    projectSetting: data.projectSetting,
+  });
+  const externalSlugs = new Set(
+    externalScriptConfigs.map((script) => script.slug),
+  );
+
   const mainScripts = await Promise.all(
-    buildWpScripts({
-      projectSetting: data.projectSetting,
-    }).map(async (item) => {
-      const blob = await (await fetch(item.localUrl)).blob();
-      if (item.attributes) {
-        attributes[fileNameToMediaSlug(item.name)] = item.attributes;
-      }
-      if (isBoolean(item.condition)) {
-        if (item.condition) {
-          const fileMinified = data.projectSetting.minify_Js
-            ? minify_sync(await blob.text()).code
-            : blob;
-          return new File([fileMinified], item.name, { type: blob.type });
-        } else {
-          return new File([" "], item.name, { type: blob.type });
+    wpScriptDefinitions
+      .filter((item) => !item.external)
+      .map(async (item) => {
+        const blob = await (await fetch(item.localUrl)).blob();
+        console.log('buildWpScripts : ' ,item , await (  blob.text()));
+        if (item.attributes) {
+          attributes[fileNameToMediaSlug(item.name)] = item.attributes;
         }
-      }
-      return new File([blob], item.name, { type: blob.type });
-    }),
+        if (isBoolean(item.condition)) {
+          if (item.condition) {
+            const fileMinified = data.projectSetting.minify_Js
+              ? minify_sync(await blob.text()).code
+              : blob;
+            return new File([fileMinified], item.name, { type: blob.type });
+          } else {
+            return new File([" "], item.name, { type: blob.type });
+          }
+        }
+        return new File([blob], item.name, { type: blob.type });
+      }),
   );
 
   const mainStyles = await Promise.all(
@@ -2050,7 +2180,10 @@ export async function wp_update_main_global_files({ data }) {
   let allHeaderJs, allFooterJs, allCss;
   if (data.projectSetting.grap_all_header_scripts_in_single_file) {
     const files = await wp_get_media_files_by_slugs({
-      slugs: projecdData.jsHeaderLibs.map((item) => item.slug),
+      slugs: projecdData.jsHeaderLibs
+        .filter((item) => !isExternalManagedScript(item))
+        .map((item) => item.slug)
+        .filter((slug) => !externalSlugs.has(slug)),
       projectId: id,
     });
 
@@ -2071,7 +2204,10 @@ export async function wp_update_main_global_files({ data }) {
 
   if (data.projectSetting.grap_all_footer_scripts_in_single_file) {
     const files = await wp_get_media_files_by_slugs({
-      slugs: projecdData.jsFooterLibs.map((item) => item.slug),
+      slugs: projecdData.jsFooterLibs
+        .filter((item) => !isExternalManagedScript(item))
+        .map((item) => item.slug)
+        .filter((slug) => !externalSlugs.has(slug)),
       projectId: id,
     });
 
@@ -2116,7 +2252,12 @@ export async function wp_update_main_global_files({ data }) {
   // }
 
   allFiles.push(...mainHeaderScripts, ...mainScripts);
-  const fontsString = getFonts(data.projectData);
+  // This stylesheet is uploaded as media under wp-content/uploads/YYYY/MM.
+  // Emit absolute (CORS-safe) font URLs; relative ../fonts paths resolve to a
+  // different uploads month and to the pre-rename font filename.
+  const fontsString = getFonts(data.projectData, "", {
+    preferAbsoluteUrls: true,
+  });
   const fontsMinified = data.projectSetting.minify_Css
     ? minify(fontsString || " ").css
     : fontsString;
@@ -2168,7 +2309,7 @@ export async function wp_update_main_global_files({ data }) {
   const newUpdatedConfig = {
     mainEditorScripts: {
       footer: [],
-      header: [],
+      header: [...externalScriptConfigs],
     },
     mainEditorStyles: [],
     all: {
@@ -3195,4 +3336,107 @@ export async function wp_get_all_terms(params) {
   }
 
   return response.json();
+}
+
+/**
+ * Generic request helper for the WordPress code snippets REST endpoints.
+ *
+ * Worker-safe: it only uses IndexedDB, URL building and `fetch` (never
+ * `window`/`document`), so it can be registered in `wpCommands` and called
+ * through the worker bridge like the other WordPress commands.
+ *
+ * @param {object} options
+ * @param {number|string} options.projectId - Local project id holding the WP connection meta.
+ * @param {string} options.endpoint - Path under `infinitely-api/v1/` (e.g. `snippets/nonce`, `snippets/12/execute`).
+ * @param {string} [options.method="GET"] - HTTP method.
+ * @param {object} [options.params={}] - Query params appended for GET/HEAD requests.
+ * @param {*} [options.body] - JSON body sent for every non-GET/HEAD request.
+ * @param {string} [options.nonce] - Optional WP REST nonce, sent as `X-WP-Nonce`.
+ * @returns {Promise<any>} Parsed JSON response.
+ * @throws {Error} If the ids are missing, the response is not ok, or WP reports an error.
+ */
+export async function wp_snippets_request({
+  projectId,
+  endpoint,
+  method = "GET",
+  params = {},
+  body,
+  nonce,
+}) {
+  if (!(projectId && endpoint)) {
+    throw new Error(
+      `Project id or endpoint not founded in : wp_snippets_request`,
+    );
+  }
+
+  const projectData = await db.projects.get(+projectId);
+  const wp_meta = projectData?.wp_meta;
+  const upperMethod = String(method || "GET").toUpperCase();
+  const strParams = toQueryParams(params);
+  const query = strParams ? `?${strParams}` : "";
+  const url = `${createWebsiteLink(
+    wp_meta,
+    `infinitely-api/v1/${endpoint}`,
+  )}${query}`;
+  const headers = {
+    Accept: "application/json",
+    Authorization: createWpToken(wp_meta),
+  };
+
+  if (nonce) headers["X-WP-Nonce"] = String(nonce);
+
+  const init = { method: upperMethod, headers };
+  if (upperMethod !== "GET" && upperMethod !== "HEAD") {
+    headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(body === undefined ? {} : body);
+  }
+
+  const response = await fetch(url, init);
+  let json = null;
+
+  try {
+    json = await response.json();
+  } catch {
+    json = null;
+  }
+
+  const throwSnippetError = () => {
+    const message =
+      json?.error?.message ||
+      json?.message ||
+      json?.data?.message ||
+      (typeof json?.error === "string" ? json.error : "") ||
+      json?.error?.code ||
+      json?.code;
+    const detail = message ? `: ${message}` : "";
+    const status = response.status || upperMethod;
+
+    const error = new Error(
+      `Snippets request failed (${status} ${
+        response.statusText || upperMethod
+      })${detail}`,
+    );
+
+    // Keep the structured WP payload (code/message/validation/hook) so the
+    // builder can show validation errors returned with a 400 response.
+    error.payload = json;
+    error.code = json?.error?.code || json?.code;
+    error.validation = json?.validation;
+    error.hook = json?.hook;
+    error.status = status;
+    throw error;
+  };
+
+  if (!response.ok) throwSnippetError();
+
+  if (json === null) {
+    throw new Error(
+      `Snippets request failed: invalid JSON response (${response.status})`,
+    );
+  }
+
+  // Guard against a 200 response carrying `{ success: false, error, ... }`.
+  if (json.success === false) throwSnippetError();
+
+  return json;
 }

@@ -306,6 +306,7 @@ export const ReusableSympol = () => {
     <section className="w-full z-50 p-2 flex flex-col gap-2 overflow-auto bg-surface-tertiary rounded-lg fit-modal auto-animate">
       <header className="p-2 z-50 rounded-lg flex gap-2 justify-between  bg-surface-secondary">
         <Input
+          data-mcp-control="symbolCreator.name"
           value={props.name}
           // autoFocus={true}
           placeholder="Name"
@@ -315,6 +316,7 @@ export const ReusableSympol = () => {
           className="bg-surface-tertiary w-[49%] "
         />
         <Select
+          data-mcp-control="symbolCreator.category"
           keywords={keywordsCtg}
           placeholder="Category"
           zIndex={2000}
@@ -327,6 +329,7 @@ export const ReusableSympol = () => {
           onItemClicked={(value) => onInput(value, "category")}
         />
         <Button
+          data-mcp-control="symbolCreator.save"
           onClick={onSave}
           className="bg-brand-primary hover:bg-brand-secondary text-white font-semibold"
         >

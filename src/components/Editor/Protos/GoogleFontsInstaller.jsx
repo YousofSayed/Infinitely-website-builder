@@ -216,7 +216,7 @@ export const GoogleFontsInstaller = () => {
                 // dataUrl: reader.result,
                 // blob: res,
                 file,
-                id: uniqueID(),
+                id: uniqueID(), 
                 name: `${name}`,
                 fileName,
                 path: `fonts/${fileName}`,
@@ -309,7 +309,7 @@ export const GoogleFontsInstaller = () => {
                 );
 
                 if (fontInfo) {
-                  const key = fontInfo.fileName;
+                  const key = slug;
                   fontsIntoDB[key] = {
                     ...fontInfo,
                     ...mediaInfo,
@@ -452,7 +452,7 @@ export const GoogleFontsInstaller = () => {
               <Input
                 type="search"
                 placeholder="Search..."
-                className="w-full bg-surface-tertiary py-3 rounded-tl-none rounded-bl-none border-none"
+                className="w-full bg-surface-tertiary  py-3 rounded-tl-none rounded-bl-none border-none"
                 onInput={(ev) => {
                   search(ev.target.value);
                 }}

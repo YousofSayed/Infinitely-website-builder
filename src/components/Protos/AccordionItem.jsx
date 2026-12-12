@@ -6,11 +6,13 @@ import { random, uniqueId } from "lodash";
 export const AccordionItem = ({
     label,
     title,
+    mcpControlId,
     allowPopupLength = false,
     length,
     children,
     notify,
     notifyBg = "bg-brand-primary",
+    disabled,
     onSwitch = (state) => {},
   }) => {
     // Generated ONCE per mounted instance, not on every render — a fresh
@@ -27,9 +29,11 @@ export const AccordionItem = ({
         length={length}
         mode="accordion"
         notify={notify}
+        disabled={disabled}
         notifyBg={notifyBg}
         onSwitch={onSwitch}
         id={id}
+        mcpControlId={mcpControlId}
       >
         {children}
       </DetailsNormal>

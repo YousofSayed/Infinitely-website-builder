@@ -12,11 +12,14 @@ export const createDynamicTemplate = (editor) => {
     showInDynamic:true,
     commandCallback: (ed) => {
       ed.runCommand("open:custom:modal", {
+        mcpId: "dynamicTemplateCreator",
+        mcpCommand: "open:dynamic-templates-creator:modal",
         title: `Create Dynamic Template For Rest API`,
         JSXModal: <DynamicTemplatesCreator  />,
       });
     },
     label: editorIcons.dynamicTemp,
+    id: "create-dynamic-template-tool",
     toolId: dynamic_container,
     commandName: "open:dynamic-templates-creator:modal",
     editor: editor,

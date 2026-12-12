@@ -30,6 +30,8 @@ import {
   doInNormalAsyncInWorker,
   doInWordpressAsyncInWorker,
   extractElementStyles,
+  fetchFromMain,
+  fixHTML,
   getFileSize,
   // getOPFSProjectDir,
   getProjectRoot,
@@ -39,20 +41,25 @@ import {
   installFonts,
   // hasExportDefault,
   installRestModelsAPI,
+  safeOuterHTML,
   svgToDataURL,
   // needsWrapping,
   uploadProjectToTMP,
   // wrapModule,
 } from "@/helpers/bridge";
 import { db } from "@/helpers/db";
+import { createRecoverySnapshot } from "@/helpers/recovery";
+import { copyBinaryView } from "@/helpers/binary-copy";
 import { opfs } from "@/helpers/initOpfs";
 import { installTypes } from "@/helpers/installTypes";
 // FIXME: unresolved import - buildDynamicTemplate/buildScriptFromCmds are not defined anywhere in this codebase snapshot - needs manual attention
 
 import { minify } from "csso";
+import { encode } from "he";
 import { parseHTML } from "linkedom";
 
 import { uniqueId, isPlainObject, random, isNumber } from "lodash";
+import { generateTailwindCSS } from "tailwindcss-iso/browser";
 
 //
 //
@@ -361,14 +368,44 @@ export async function updateDB(props) {
     __requestId,
   } = props;
 
+  // The worker OPFS root follows the project that is currently open. A
+  // deferred save (fired after the user already left the editor) must never
+  // write into the NEXT project, so the target root is derived from the
+  // project id of the save when it does not match the worker root.
+  const workerRoot = getProjectRoot();
+  const explicitRoot =
+    !self.opfsRoot && projectId && opfs.id && +opfs.id !== +projectId
+      ? `projects/project-${projectId}`
+      : null;
+  const toProjectPath = (key = "") =>
+    explicitRoot
+      ? `${explicitRoot}/${key.replace(`${explicitRoot}/`, "")}`
+      : defineRoot(key);
+
   // Use a microtask instead of setTimeout to avoid closure retention
   return new Promise((resolve, reject) => {
     (async () => {
       try {
+        // Keep a rollback point of the state BEFORE this save overwrites it.
+        // Recovery failures must never block the actual save.
+        try {
+          const recoveryId = projectId || opfs.id;
+          const currentProject = await db.projects.get(recoveryId);
+          if (currentProject) {
+            await createRecoverySnapshot({
+              projectId: recoveryId,
+              data: currentProject,
+              reason: "editor-save",
+            });
+          }
+        } catch (recoveryError) {
+          console.warn("Recovery snapshot skipped:", recoveryError);
+        }
+
         if (files && isPlainObject(files)) {
           await opfs.writeFiles(
             Object.entries(files).map(([key, file]) => ({
-              path: defineRoot(key),
+              path: toProjectPath(key),
               content: file,
             })),
           );
@@ -377,7 +414,7 @@ export async function updateDB(props) {
         if (tailwindcssStyle) {
           await opfs.writeFiles([
             {
-              path: defineRoot(`css/tailwind/${pageName}.css`),
+              path: toProjectPath(`css/tailwind/${pageName}.css`),
               content: tailwindcssStyle,
             },
           ]);
@@ -393,20 +430,27 @@ export async function updateDB(props) {
             pageName,
             editorData: props.editorData,
             projectSetting: props.projectSetting,
+            projectRoot: explicitRoot || workerRoot,
           });
         }
 
+        const resProps = { done: true, projectId, props };
         self.postMessage({
           command: "updateDB",
-          props: { done: true, projectId },
+          props: resProps,
           __ackSeq: __seq, // THIS IS CRUCIAL
           __requestId: __requestId, // echo request id if present (optional)
         });
 
-        resolve(resp);
+        resolve(resProps);
       } catch (err) {
         console.error("UpdateDB Error:", err);
-        reject(err);
+        reject({
+          done: false,
+          projectId,
+          error: err.message || String(err),
+          props,
+        });
       } finally {
         // explicitly drop big refs from the outer scope
         // (note: we copied into local consts, so deleting props is optional but okay)
@@ -423,40 +467,51 @@ export async function updateDB(props) {
  * projectSetting:import('@/helpers/types').ProjectSetting,
  * projectId : number ,
  * pageName:string,
+ * projectRoot?:string,
  * editorData: { canvasCss:string , editorCss:string },
  * }} props
  */
 export async function writePreviewPage(props) {
-  let pageFile = (
-    await buildPageAsBlobForSecrviceWorker({
-      editorData: props.editorData,
-      projectData: {
-        ...(await db.projects.get(props.projectId)),
-        ...props.data,
+  try {
+    let pageFile = (
+      await buildPageAsBlobForSecrviceWorker({
+        editorData: props.editorData,
+        projectData: {
+          ...(await db.projects.get(props.projectId)),
+          ...props.data,
+        },
+        pageName: props.pageName,
+        projectSetting: props.projectSetting || {},
+      })
+    )[`${props.pageName}.html`];
+
+    // The root can be pinned to the project of the save: a deferred save
+    // must not write into the project that is opened next.
+    const projectRoot = props.projectRoot || getProjectRoot();
+
+    await opfs.writeFiles([
+      {
+        path: `${projectRoot}/${
+          props.pageName == "index" ? "" : "pages"
+        }/${props.pageName}.html`,
+        content: pageFile,
       },
-      pageName: props.pageName,
-      projectSetting: props.projectSetting || {},
-    })
-  )[`${props.pageName}.html`];
+    ]);
 
-  await opfs.writeFiles([
-    {
-      path: defineRoot(
-        `${props.pageName == "index" ? "" : "pages"}/${props.pageName}.html`,
-      ),
-      content: pageFile,
-    },
-  ]);
-
-  const previewBraodcast = new BroadcastChannel("preview");
-  previewBraodcast.postMessage({
-    command: "preview",
-    props: {
-      url: `${props.pageName == "index" ? "" : "pages"}/${props.pageName}.html`,
-    },
-  });
-  pageFile = null;
-  previewBraodcast.close();
+    const previewBraodcast = new BroadcastChannel("preview");
+    previewBraodcast.postMessage({
+      command: "preview",
+      props: {
+        url: `${props.pageName == "index" ? "" : "pages"}/${props.pageName}.html`,
+      },
+    });
+    pageFile = null;
+    previewBraodcast.close();
+    return pageFile;
+  } catch (error) {
+    console.error(error);
+    throw error;
+  }
 }
 
 /**
@@ -868,7 +923,7 @@ export function workerSendToast({
 
 /**
  *
- * @param {{projectId : number}} props
+ * @param {{projectId : number , fromLoadProject : boolean}} props
  */
 export async function offlineInstaller(props) {
   try {
@@ -892,7 +947,14 @@ export async function offlineInstaller(props) {
           const handle = await opfs.getFile(defineRoot(lib.path));
           const isExist = await handle.exists();
           if (isExist) return lib;
-          const res = await fetch(lib.fileUrl);
+          let res = /** @type {Promise<Response>} */ (null);
+
+          try {
+            res = await fetch(lib.fileUrl);
+          } catch (error) {
+            console.error(error);
+            return lib;
+          }
           const blob = await res.blob();
           const ext = mime.getExtension(blob.type);
           const file = new File(
@@ -1483,6 +1545,15 @@ export async function createWpProject({ data }) {
       ...(isPlainObject(data.exsitedConfig) ? data.exsitedConfig : {}),
       name: data.name,
       description: data.description,
+      aiChats : [],
+      aiSettings : {},
+      queries : {},
+      mainEditorScripts : [],
+      mainEditorStyles: [],
+      colors : [],
+      themes : {},
+      conditions : {},
+        
     });
 
     workerSendToast({
@@ -1622,7 +1693,7 @@ export async function listenToOPFSBroadcastChannel({ id }) {
           type: "sendFile",
           file: undefined,
           isExisit: false,
-          fileName: undefined,
+          fileName: data.fileName,
           filePath: undefined,
         });
         throw new Error(`Project id not found`);
@@ -1649,11 +1720,15 @@ export async function listenToOPFSBroadcastChannel({ id }) {
       console.error("Broadcast getFile error:", error);
 
       if (!fileBraodcast) fileBraodcast = new BroadcastChannel(path);
+      // Always echo the REQUESTED file name back. The service worker compares
+      // fileName before checking isExisit; replying with undefined turned a
+      // normal "file not in OPFS yet" (e.g. css/infinitely-themes.css before
+      // the first theme save) into a scary "File name mismatch" error.
       fileBraodcast.postMessage({
         type: "sendFile",
         file: undefined,
         isExisit: false,
-        fileName: undefined,
+        fileName: data.fileName,
         filePath: undefined,
       });
     } finally {
@@ -1983,7 +2058,31 @@ export async function getKeyFrames({
  */
 export async function writeFilesToOPFS({ files }) {
   try {
-    await opfs.writeFiles(files);
+    // opfs-tools transfers ArrayBuffers to its own worker. Copying at this
+    // boundary keeps every caller's buffer intact and prevents detached-buffer
+    // structured-clone failures in OPFS event broadcasts.
+    const prepared = files.map((file) => ({
+      ...file,
+      content: copyBinaryView(file.content) ?? file.content,
+    }));
+    // opfs.writeFiles only overwrites EXISTING files and throws otherwise.
+    // First-time writes - css/infinitely-themes.css on a new project (AI theme
+    // apply and ThemesBuilder save), AI chat logs, new source files - used to
+    // fail with "File not exist". Create the missing ones, then overwrite the
+    // existing ones exactly as before.
+    const existing = [];
+    for (const file of prepared) {
+      let handle = null;
+      try {
+        handle = await opfs.getFile(file.path);
+      } catch {
+        handle = null;
+      }
+      const isExist = handle ? await handle.exists() : false;
+      if (isExist) existing.push(file);
+      else await opfs.createFile(file.path, file.content);
+    }
+    if (existing.length) await opfs.writeFiles(existing);
     const response = {
       done: true,
       roots: files.map((file) => file.path),
@@ -2232,6 +2331,10 @@ export async function saveAnimations({ animations, projectId, editorCss }) {
     },
   });
 
+  // The loader MUST always be dismissed: without this catch a failed save
+  // (OPFS error, worker crash) left the "Saving Animations" loader on screen
+  // forever - the exact stuck-toast users reported after MCP animation saves.
+  try {
   let wordpressCssMain = [];
   let wordpressGlobal = [];
 
@@ -2395,27 +2498,21 @@ export async function saveAnimations({ animations, projectId, editorCss }) {
     msg: "Animations Saved Successfully 👍",
     type: "success",
   });
-  // } catch (error) {
-  //   self.postMessage({
-  //     command:'saveAnimations',
-  //     props:{
-  //       done:false
-  //     }
-  //   })
-
-  //   workerSendToast({
-  //     isNotMessage:true,
-  //     msg:tId,
-  //     type:'dismiss',
-  //   });
-
-  //   workerSendToast({
-  //     msg:'Faild To Save Animations',
-  //     type:'error'
-  //   });
-
-  //   throw new Error(error)
-  // }
+  } catch (error) {
+    workerSendToast({
+      isNotMessage: true,
+      msg: tId,
+      type: "dismiss",
+      dataProps: {
+        progressClassName: "bg-[crimson]",
+      },
+    });
+    workerSendToast({
+      msg: "Failed To Save Animations",
+      type: "error",
+    });
+    throw error;
+  }
 }
 
 /**
@@ -2752,66 +2849,160 @@ export async function setInteractionsAttributes({ interactionsId, projectId }) {
   });
 }
 
+// export async function parseHTMLAndRaplceSymbols({ pageName = "", projectId }) {
+//   try {
+//     const html = await (
+//       await opfs.getFile(defineRoot(`editor/pages/${pageName}.html`))
+//     ).text();
+//     if (!opfs.id && !projectId) throw new Error(`Project ID not found!`);
+//     !opfs.id && initOPFS({ id: projectId });
+//     let { document } = parseHTML(doDocument(html));
+//     const els = document.querySelectorAll(`[${inf_symbol_Id_attribute}]`);
+//     for (const el of els) {
+//       const symbolId = el.getAttribute(inf_symbol_Id_attribute);
+//       el.outerHTML = await (
+//         await opfs.getFile(
+//           defineRoot(`editor/symbols/${symbolId}/${symbolId}.html`),
+//         )
+//       ).text();
+//     }
+//     // document.querySelectorAll("script").forEach((script) => script.remove());
+//     // document.querySelectorAll("svg").forEach((svg) => {
+//     //   const attributes = [...svg.attributes].concat([
+//     //     {
+//     //       name: "src",
+//     //       value: svgToDataURL(svg.outerHTML),
+//     //     },
+//     //     {
+//     //       name: "type",
+//     //       value: "image/xml+svg",
+//     //     },
+
+//     //     {
+//     //       name: "data-gjs-type",
+//     //       value: "image",
+//     //     },
+//     //   ]);
+//     //   const img = document.createElement("img");
+//     //   attributes.forEach((attr) => {
+//     //     img.setAttribute(attr.name, attr.value);
+//     //   });
+//     //   svg.replaceWith(img);
+//     // });
+//     let response = [...document.body.children].map((el) => el.outerHTML);
+//     const propsRes = {
+//       response,
+//       symbols: Object.fromEntries(
+//         [...els].map((el) => [
+//           el.getAttribute(inf_symbol_Id_attribute),
+//           el.outerHTML,
+//         ]),
+//       ),
+//       // bodyInnerHTML : document.body.innerHTML,
+//       done: true,
+//     };
+
+//     self.postMessage({
+//       command: "parseHTMLAndRaplceSymbols",
+//       props: propsRes,
+//     });
+//     response = null;
+//     document.body.innerHTML = "";
+//     document = null;
+//     return propsRes;
+//   } catch (error) {
+//     self.postMessage({
+//       command: "parseHTMLAndRaplceSymbols",
+//       props: {
+//         response: [],
+//         symbols: {},
+//         // bodyInnerHTML : document.body.innerHTML,
+//         done: false,
+//         msg: error.message,
+//       },
+//     });
+//     throw new Error(error);
+//   }
+//   // return response;
+// }
+
 export async function parseHTMLAndRaplceSymbols({ pageName = "", projectId }) {
   try {
     const html = await (
       await opfs.getFile(defineRoot(`editor/pages/${pageName}.html`))
     ).text();
-    if (!opfs.id && !projectId) throw new Error(`Project ID not found!`);
-    !opfs.id && initOPFS({ id: projectId });
+
+    console.log(
+      "page content from parseHTMLAndRaplceSymbols",
+      html || "empty",
+      pageName,
+      projectId,
+    );
+
+    if (!opfs.id && !projectId) {
+      throw new Error("Project ID not found!");
+    }
+
+    if (!opfs.id) {
+      initOPFS({ id: projectId });
+    }
+
     let { document } = parseHTML(doDocument(html));
+
     const els = document.querySelectorAll(`[${inf_symbol_Id_attribute}]`);
+
     for (const el of els) {
       const symbolId = el.getAttribute(inf_symbol_Id_attribute);
+
       el.outerHTML = await (
         await opfs.getFile(
           defineRoot(`editor/symbols/${symbolId}/${symbolId}.html`),
         )
       ).text();
     }
-    // document.querySelectorAll("script").forEach((script) => script.remove());
-    // document.querySelectorAll("svg").forEach((svg) => {
-    //   const attributes = [...svg.attributes].concat([
-    //     {
-    //       name: "src",
-    //       value: svgToDataURL(svg.outerHTML),
-    //     },
-    //     {
-    //       name: "type",
-    //       value: "image/xml+svg",
-    //     },
 
-    //     {
-    //       name: "data-gjs-type",
-    //       value: "image",
-    //     },
-    //   ]);
-    //   const img = document.createElement("img");
-    //   attributes.forEach((attr) => {
-    //     img.setAttribute(attr.name, attr.value);
-    //   });
-    //   svg.replaceWith(img);
-    // });
-    let response = [...document.body.children].map((el) => el.outerHTML);
+    // Remove all HTML comments, including comments between sibling sections.
+    const walker = document.createTreeWalker(
+      document,
+      128, // NodeFilter.SHOW_COMMENT
+    );
+
+    const comments = [];
+    let node;
+
+    while ((node = walker.nextNode())) {
+      comments.push(node);
+    }
+
+    for (const comment of comments) {
+      comment.remove();
+    }
+
+    let response = [...document.body.children].map((el) => safeOuterHTML(el));
+
     const propsRes = {
       response,
       symbols: Object.fromEntries(
         [...els].map((el) => [
           el.getAttribute(inf_symbol_Id_attribute),
-          el.outerHTML,
+          safeOuterHTML(el),
+          // el.outerHTML,
         ]),
       ),
-      // bodyInnerHTML : document.body.innerHTML,
       done: true,
     };
+
+    console.log("propsRes ,", document.body.innerHTML, propsRes);
 
     self.postMessage({
       command: "parseHTMLAndRaplceSymbols",
       props: propsRes,
     });
+
     response = null;
     document.body.innerHTML = "";
     document = null;
+
     return propsRes;
   } catch (error) {
     self.postMessage({
@@ -2819,14 +3010,13 @@ export async function parseHTMLAndRaplceSymbols({ pageName = "", projectId }) {
       props: {
         response: [],
         symbols: {},
-        // bodyInnerHTML : document.body.innerHTML,
         done: false,
         msg: error.message,
       },
     });
-    throw new Error(error);
+
+    throw error;
   }
-  // return response;
 }
 
 export async function updateSymbolsStylesFiles({ symbols = {}, cssCode = "" }) {
@@ -2887,4 +3077,245 @@ export function minifyCss(props) {
  */
 export async function htmlToGrapesjsComponents(props) {
   return await htmlToGrapesJS(props.html);
+}
+
+/**
+ * Parses a complete HTML document or a body HTML fragment into structured
+ * page metadata and content using LinkeDOM.
+ *
+ * @param {{html: string}} props - Complete HTML document or HTML body fragment.
+ * @returns {Promise<{
+ *   pageTitle: string,
+ *   description: string,
+ *   keywords: string,
+ *   author: string,
+ *   siteIcon: string,
+ *   customMetaTags: Array<Object>,
+ *   customMetaTagsAsString: string,
+ *   metaTags: Array<Object>,
+ *   bodyContent: string,
+ *   bodyAttributes: Object<string, string>,
+ *   htmlAttributes: Object<string, string>,
+ *   headAttributes: Object<string, string>,
+ *   headContent: string,
+ *   headCssLinks: Array<{tagName: string, attributes: Object<string, string>, html: string}>,
+ *   headScripts: Array<{tagName: string, attributes: Object<string, string>, html: string}>,
+ *   footerScripts: Array<{tagName: string, attributes: Object<string, string>, html: string}>,
+ *   inlineStyles: Array<{attributes: Object<string, string>, css: string, html: string}>,
+ *   canonicalUrl: string,
+ *   baseUrl: string,
+ *   language: string,
+ *   doctype: string
+ * }>}
+ * @throws {TypeError} If html is not a string.
+ */
+export async function parseHtmlPage(props) {
+  let html = props.html || "";
+
+  if (typeof html !== "string") {
+    throw new TypeError("parseHtmlPage() expects an HTML string.");
+  }
+
+  const { parseHTML } = await import("linkedom");
+
+  const isFullHtml = /<html(?:\s|>)/i.test(html);
+  const isBodyHtml = /<body(?:\s|>)/i.test(html);
+
+  const normalizedHtml = isFullHtml
+    ? html
+    : isBodyHtml
+      ? `<html><head></head>${html}</html>`
+      : `<html><head></head><body>${html}</body></html>`;
+
+  const { document } = parseHTML(normalizedHtml);
+
+  const head = document.querySelector("head");
+  const body = document.querySelector("body");
+  const htmlElement = document.querySelector("html");
+
+  /**
+   * Converts an element's attributes into a plain object.
+   *
+   * @param {Element | null | undefined} element
+   * @returns {Object<string, string>}
+   */
+  const attrs = (element) =>
+    Object.fromEntries(
+      Array.from(element?.attributes || [], (attr) => [attr.name, attr.value]),
+    );
+
+  /**
+   * Serializes an HTML element with its tag name, attributes, and markup.
+   *
+   * @param {Element} element
+   * @returns {{tagName: string, attributes: Object<string, string>, html: string}}
+   */
+  const serialize = (element) => ({
+    tagName: element.tagName.toLowerCase(),
+    attributes: attrs(element),
+    html: element.outerHTML,
+  });
+
+  /** @type {Array<Object>} */
+  const metaTags = Array.from(document.querySelectorAll("meta")).map(
+    (meta) => ({
+      ...attrs(meta),
+      html: meta.outerHTML,
+    }),
+  );
+
+  const description =
+    document.querySelector('meta[name="description" i]')?.content || "";
+
+  const keywords =
+    document.querySelector('meta[name="keywords" i]')?.content || "";
+
+  const author = document.querySelector('meta[name="author" i]')?.content || "";
+
+  const siteIcon =
+    document
+      .querySelector(
+        'link[rel~="icon" i][href], link[rel="shortcut icon" i][href]',
+      )
+      ?.getAttribute("href") ||
+    document
+      .querySelector('link[rel*="apple-touch-icon" i][href]')
+      ?.getAttribute("href") ||
+    "";
+
+  const customMetaTags = metaTags.filter((meta) => {
+    const name = (meta.name || "").toLowerCase();
+    const property = (meta.property || "").toLowerCase();
+
+    return (
+      !["description", "keywords", "author"].includes(name) &&
+      !meta.charset &&
+      ![
+        "og:title",
+        "og:description",
+        "og:image",
+        "og:url",
+        "og:type",
+        "og:site_name",
+        "twitter:card",
+        "twitter:title",
+        "twitter:description",
+        "twitter:image",
+      ].includes(property)
+    );
+  });
+
+  const customMetaTagsAsString = customMetaTags
+    .map((meta) => meta.html)
+    .join("\n");
+
+  /** @type {Array<{tagName: string, attributes: Object<string, string>, html: string}>} */
+  const headCssLinks = Array.from(
+    head?.querySelectorAll('link[rel~="stylesheet" i]') || [],
+    serialize,
+  );
+
+  /** @type {Array<{tagName: string, attributes: Object<string, string>, html: string}>} */
+  const headScripts = Array.from(
+    head?.querySelectorAll("script") || [],
+    serialize,
+  );
+
+  /** @type {Array<{tagName: string, attributes: Object<string, string>, html: string}>} */
+  const footerScripts = Array.from(
+    body?.querySelectorAll("script") || [],
+    serialize,
+  );
+
+  /** @type {Array<{attributes: Object<string, string>, css: string, html: string}>} */
+  const inlineStyles = Array.from(
+    document.querySelectorAll("style"),
+    (style) => ({
+      attributes: attrs(style),
+      css: style.textContent || "",
+      html: style.outerHTML,
+    }),
+  );
+
+  return {
+    pageTitle: document.querySelector("title")?.textContent?.trim() || "",
+    description,
+    keywords,
+    author,
+    siteIcon,
+    customMetaTags,
+    customMetaTagsAsString,
+    metaTags,
+    bodyContent: body?.innerHTML || "",
+    bodyAttributes: attrs(body),
+    htmlAttributes: attrs(htmlElement),
+    headAttributes: attrs(head),
+    headContent: head?.innerHTML || "",
+    headCssLinks,
+    headScripts,
+    footerScripts,
+    inlineStyles,
+    canonicalUrl:
+      document.querySelector('link[rel="canonical" i]')?.getAttribute("href") ||
+      "",
+    baseUrl: document.querySelector("base[href]")?.getAttribute("href") || "",
+    language: htmlElement?.getAttribute("lang") || "",
+    doctype: document.doctype?.toString() || "",
+  };
+}
+
+/**
+ *
+ * @param {{html : string}} props
+ * @returns
+ */
+export function fixHTMLFromWorker(props) {
+  return fixHTML(props.html);
+}
+
+/**
+ *
+ * @param {{html : string , css : string}} props
+ */
+export async function generateTailwindCSSFromWorker(props) {
+  const { document } = parseHTML((props.html));
+
+  // const links = [
+  //   ...document.querySelectorAll('link[href][rel="stylesheet"]'),
+  // ].filter((link) => link.getAttribute("href").startsWith("."));
+  // const scripts = [...document.querySelectorAll("script[src]")].filter(
+  //   (script) => script.getAttribute("src").startsWith("."),
+  // );
+
+  // const linksContent =  await Promise.all(
+  //   links.map(async (link) => {
+  //     const res = await (await fetch(link)).text();
+  //     return res;
+  //   }),
+  // );
+
+  // const scriptsContent =  await Promise.all(
+  //   scripts.map(async (script) => {
+  //     const res = await (await fetch(script)).text();
+  //     return res;
+  //   }),
+  // );
+
+  document.head.insertAdjacentHTML("beforeend", `<style>${props.css}</style>`);
+
+  // for (const link of linksContent) {
+  //   document.head.insertAdjacentHTML("beforeend", `<style>${link}</style>`);
+  // }
+
+  // for (const script of scriptsContent) {
+  //   document.body.insertAdjacentHTML("beforeend", `<script>${script}</script>`);
+  // }
+
+  const taildwindcss = await generateTailwindCSS({
+    content: document.documentElement.outerHTML,
+  });
+
+  console.log("taildwindcss", document.documentElement.outerHTML);
+
+  return taildwindcss;
 }

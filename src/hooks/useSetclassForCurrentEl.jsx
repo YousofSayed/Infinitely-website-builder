@@ -39,6 +39,7 @@ import {
 import {
   getCachedComponentRules,
   invalidateRulesCache,
+  writeCmpRules,
 } from "@/helpers/rulesCache";
 import { useRemoveCssProp } from "@/hooks/useRemoveCssProp";
 import { queryClient } from "@/utils/queryClient";
@@ -170,6 +171,16 @@ export function useSetClassForCurrentEl() {
         editor.DeviceManager.getAll()
           .toArray()
           .map((dev) => dev.attributes),
+          `${currentSelector}${rule.ruleString}`,
+        newCssProps || { [cssProp]: "" },
+        {
+          ...Media,
+          // addStyle: false,
+          addStyles: true,
+          // validate: true,
+          // inline:true,
+          // addStyle: true,
+        },
       );
 
       editor.CssComposer.setRule(
@@ -195,14 +206,16 @@ export function useSetClassForCurrentEl() {
         nested: true,
       });
 
-      
-      // const rulesParsed = getComponentRules({
-      //   editor,
-      //   cmp: editor.getSelected(),
-      //   nested:true
-      // });
+      // The global `cmpRules` atom has ONE owner (GJEditor) and it holds the
+      // rules of the selected component. Writing the nested rules here would
+      // fight with that owner and make the notifier dots flicker.
+      const ownerRules = getCachedComponentRules({
+        editor,
+        cmp: editor.getSelected(),
+        nested: false,
+      });
 
-      setCmpRules(rulesParsed.rules || []);
+      writeCmpRules(setCmpRules, ownerRules.rules || []);
 
       if (symbolInfo.isSymbol) {
         if (!getProjectSettings().projectSettings.enable_auto_save) {

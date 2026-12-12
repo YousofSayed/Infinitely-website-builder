@@ -3,15 +3,16 @@
 import React from "react";
 import Logo from "@/assets/images/logo.svg";
 import { Icons } from "@/components/Icons/Icons";
+import { electronApi } from "@/utils/electronApi";
 
 export default function  ElectronTitleBar() {
-  const minimize = () => window.electron?.minimize();
+  const minimize = () => electronApi?.minimize();
   
-  const maximize = () => window.electron?.maximize();
+  const maximize = () => electronApi?.maximize();
   
-  const close = () => window.electron?.close();
+  const close = () => electronApi?.close();
 
-  const reload = () => window.electron.reloadApp();
+  const reload = () => electronApi?.reloadApp();
 
   return (
     <div className="animate-go-to will-change-transform isolate fixed left-0 top-0 flex h-[40px!important] border-b-[1px] border-b-slate-600 w-full select-none bg-slate-900 text-white shrink-0 z-[100000000]">

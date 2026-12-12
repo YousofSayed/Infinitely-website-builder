@@ -26,6 +26,7 @@ export const DetailsNormal = memo(({
     children,
     label,
     className = "",
+    disabled = false,
     labelClass = "bg-surface-tertiary",
     allowPopupLength = false,
     length,
@@ -34,6 +35,7 @@ export const DetailsNormal = memo(({
     notifyBg = "bg-brand-primary",
     onSwitch = (state) => {},
     id,
+    mcpControlId,
   }) => {
     const { openId, setOpenId } = useContext(AccordionContext) || {};
     const [isOpen, setIsOpen] = useState(false);
@@ -75,11 +77,16 @@ export const DetailsNormal = memo(({
     return (
       <section
         ref={parentRef}
-        className={`relative rounded-lg will-change-contents ${
+        className={`relative rounded-lg will-change-contents
+          
+          ${
           className ? className : "p-1 bg-surface-tertiary w-full select-none"
-        }`}
+        }
+          ${disabled && `pointer-events-none opacity-50`}
+        `}
       >
         <div
+          data-mcp-control={mcpControlId}
           className={`cursor-pointer flex justify-between items-center text-text-primary capitalize rounded-lg font-semibold text-[16px] p-1 ${labelClass}`}
           onClick={toggle}
         >

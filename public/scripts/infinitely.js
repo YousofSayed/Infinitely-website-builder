@@ -57,7 +57,7 @@ function catchError (
  * @param {selector} string
  * @param {string} clickClass
  */
-function addClickClass(selector, clickClass) {
+function addClickClass(selector, clickClass = 'click') {
   if (!selector) {
     throw new Error(`Selector is required`);
   }
@@ -316,15 +316,15 @@ function setBorderRadius(selector, radius) {
   elements.forEach((el) => (el.style.borderRadius = radius));
 }
 
-function addEventListener(selector, event, callback) {
-  const elements = document.querySelectorAll(selector);
-  elements.forEach((el) => el.addEventListener(event, callback));
-}
+// function addEventListener(selector, event, callback) {
+//   const elements = document.querySelectorAll(selector);
+//   elements.forEach((el) => el.addEventListener(event, callback));
+// }
 
-function removeEventListener(selector, event, callback) {
-  const elements = document.querySelectorAll(selector);
-  elements.forEach((el) => el.removeEventListener(event, callback));
-}
+// function removeEventListener(selector, event, callback) {
+//   const elements = document.querySelectorAll(selector);
+//   elements.forEach((el) => el.removeEventListener(event, callback));
+// }
 
 function setAttribute(selector, attribute, value) {
   const elements = document.querySelectorAll(selector);
@@ -1106,3 +1106,21 @@ function useAutoAnimate(params) {
 };
 
 // ... 60 more interactions will follow in the same format ...
+
+function getTextDir(text = "") {
+  const rtl = (text.match(/[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/g) || []).length;
+  const ltr = (text.match(/[A-Za-z\u00C0-\u02AF]/g) || []).length;
+
+  return rtl > ltr ? "rtl" : "ltr";
+}
+
+
+const getPreviewRoute = () => {
+  const pathname = window.location.pathname;
+
+  if (pathname === window.parent.location.pathname) {
+    return "/";
+  }
+
+  return pathname;
+};

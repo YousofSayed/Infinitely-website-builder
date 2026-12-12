@@ -16,6 +16,8 @@ import { current_symbol_id } from "@/constants/shared";
 import { isArray } from "lodash";
 import React from "react";
 import { toast } from "react-toastify";
+import { decode, encode } from "he";
+import { decodeHtmlAttribute, escapeHtmlAttribute } from "@/helpers/bridge";
 
 const defaultDirectiveCallback = async ({
   editor,
@@ -32,6 +34,9 @@ const defaultDirectiveCallback = async ({
      */
     const sle = editor.getSelected();
     const projectSettings = getProjectSettings();
+    // value = escapeHtmlAttribute(value);
+
+    // console.log("attribute esacped value:", value);
 
     const modifiersString =
       modifiers && modifiers.length
@@ -52,10 +57,32 @@ const defaultDirectiveCallback = async ({
     }
 
     if (isValidAttribute(attribute, value)) {
-      console.log('attributes',sle.getAttributes());
+      console.log("attributes", sle.getAttributes());
       const oldAttrs = sle.getAttributes();
-      sle.addAttributes({ ...oldAttrs, [attribute]: value }, { avoidStore:  projectSettings.projectSettings.enable_auto_save });
-      console.log('attributes',sle.getAttributes());
+      //  console.log(
+      //   "attribute esacped value:",
+      //   sle.toHTML({
+      //     keepInlineStyle: true,
+      //     withProps: true,
+      //     altQuoteAttr: true,
+      //   }),
+      // );
+      sle.addAttributes(
+        { ...oldAttrs, [attribute]: value },
+        {
+          avoidStore: projectSettings.projectSettings.enable_auto_save,
+          // validate: false,
+        },
+      );
+      console.log(
+        "attribute esacped value:",
+        sle.toHTML({
+          keepInlineStyle: true,
+          withProps: true,
+          altQuoteAttr: true,
+        }),
+      );
+      console.log("attributes", sle.getAttributes());
       editor.trigger(InfinitelyEvents.directives.update);
       const symbolInfo = getInfinitelySymbolInfo(sle);
       if (symbolInfo.isSymbol) {
@@ -64,15 +91,14 @@ const defaultDirectiveCallback = async ({
           `${InfinitelyEvents.symbols.update}:${symbolInfo.mainId}`,
           symbolInfo.mainId,
           sle,
-          JSON.stringify(symbolInfo.symbol)
+          JSON.stringify(symbolInfo.symbol),
         );
       }
       await callback?.();
 
       projectSettings.projectSettings.enable_auto_save &&
         (await editor.store());
-    }
-     else {
+    } else {
       console.log(attribute);
 
       toast.error(<ToastMsgInfo msg={`Directive is not valid`} />);
@@ -81,7 +107,7 @@ const defaultDirectiveCallback = async ({
 };
 
 /**
- * @type {import('@/helpers/types').Directive[]} 
+ * @type {import('@/helpers/types').Directive[]}
  */
 export const directives = [
   {
@@ -126,6 +152,7 @@ export const directives = [
     type: "code",
     name: "show",
     preventDefault: false,
+    showInAllComponents: true,
     callback({ editor, value, callback }) {
       defaultDirectiveCallback({
         editor,
@@ -167,6 +194,7 @@ export const directives = [
     nestedCallback({ editor, targetAttribute, value, callback }) {
       if (!this.preventNestedDefault) {
         const sle = editor.getSelected();
+        // value = escapeHtmlAttribute(value);
         sle.addAttributes({ [targetAttribute]: value });
         editor.trigger(InfinitelyEvents.directives.update);
       }
@@ -204,7 +232,16 @@ export const directives = [
     nestedCallback({ editor, targetAttribute, value, callback }) {
       if (!this.preventNestedDefault) {
         const sle = editor.getSelected();
+        // value = escapeHtmlAttribute(value);
         sle.addAttributes({ [targetAttribute]: value });
+         console.log(
+        "attribute esacped value:",
+        sle.toHTML({
+          keepInlineStyle: true,
+          withProps: true,
+          altQuoteAttr: false,
+        }),
+      );
         editor.trigger(InfinitelyEvents.directives.update);
       }
       callback?.();
@@ -250,7 +287,7 @@ export const directives = [
     name: "html",
     id: uniqueID(),
     type: "code",
-    codeLang: "html",
+    codeLang: "javascript",
     preventDefault: false,
     showInAllComponents: true,
     callback({ editor, value, callback }) {
@@ -301,12 +338,13 @@ export const directives = [
     },
   },
 
-    {
+  {
     directive: "v-auto-animate",
     name: "auto animate", // Fixed from "modelable"
     id: uniqueID(),
     type: "code",
     preventDefault: false,
+    showInAllComponents: true,
     callback({ editor, value, callback }) {
       defaultDirectiveCallback({
         editor,

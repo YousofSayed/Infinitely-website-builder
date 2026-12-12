@@ -12,6 +12,7 @@ export const unMountAppTool = (editor) => {
     editor,
     label: editorIcons.editGjsComponent({ fill: "white" }),
     forAll: true,
+    id:`unmount-app-tool`,
     cond:Boolean(editor.getSelected().getAttributes()["v-scope"]),
     commandName: `run:pv-unmount`,
     commandCallback(editor) {

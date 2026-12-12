@@ -1,9 +1,17 @@
-import { wp_update_option, wp_upload_multiple_files } from "@/Apps/wordpress/functions";
+import {
+  wp_update_option,
+  wp_upload_multiple_files,
+} from "@/Apps/wordpress/functions";
 import { InfinitelyEvents } from "@/constants/infinitelyEvents";
 import { reloadRequiredInstance } from "@/constants/InfinitelyInstances";
 import { current_project_id } from "@/constants/shared";
 import { dbAssetsSwState } from "@/helpers/atoms";
-import { defineRoot, fileNameToMediaSlug, getFileSize, getFonts } from "@/helpers/bridge";
+import {
+  defineRoot,
+  fileNameToMediaSlug,
+  getFileSize,
+  getFonts,
+} from "@/helpers/bridge";
 import { uniqueID } from "@/helpers/cocktail";
 import { db } from "@/helpers/db";
 import {
@@ -59,15 +67,23 @@ export const CustomFontsInstaller = () => {
      * @type {File[]}
      */
     const files = Array.from(ev.target.files);
-
     setFontFiles(
       files.map((file) => {
         const fileWithType = new File([file], file.name, {
           type: mime.getType(file.name) || mime.getType(".ttf"),
         });
-        console.log("file type : ", fileWithType, fileWithType.type);
-        return { file: fileWithType, name: file.name, id: uniqueID() };
-      })
+        const ext = mime.getExtension(fileWithType.name) || "ttf";
+        const name = fileWithType.name.replace(`.${ext}`, "");
+ 
+        console.log("file type : ", fileWithType, fileWithType.type , name , ext);
+        return {
+          file: fileWithType,
+          fileName: fileWithType.name,
+          ext,
+          name,
+          id: uniqueID(),
+        };
+      }),
     );
   };
 
@@ -100,7 +116,6 @@ export const CustomFontsInstaller = () => {
     });
 
     await doInNormalAsync(async () => {
-
       await opfs.writeFiles([
         ...fullFontFils.map((fileData) => {
           return {
@@ -108,7 +123,6 @@ export const CustomFontsInstaller = () => {
             content: fileData.file,
           };
         }),
-
       ]);
 
       const dataToUpdate = {
@@ -139,15 +153,15 @@ export const CustomFontsInstaller = () => {
     });
 
     await doInWordpressAsync(async () => {
-      const files = fullFontFils.map(fileData => fileData.file);
+      const files = fullFontFils.map((fileData) => fileData.file);
       console.log(files, fullFontFils);
-      if (files.some(file => !(file instanceof File))) {
+      if (files.some((file) => !(file instanceof File))) {
         throw new Error("All files must be instance of File");
       }
 
       const wp_upload_res = await wp_upload_multiple_files({
         files,
-        projectId
+        projectId,
       });
 
       if (!wp_upload_res.success) {
@@ -159,12 +173,11 @@ export const CustomFontsInstaller = () => {
         throw new Error("Failed to upload files");
       }
 
-
-      fullFontFils = fullFontFils.map(fileData => {
+      fullFontFils = fullFontFils.map((fileData) => {
         return {
           ...fileData,
-          ...filesFromResponse[fileNameToMediaSlug(fileData.file.name)]
-        }
+          ...filesFromResponse[fileNameToMediaSlug(fileData.file.name)],
+        };
       });
 
       //update db
@@ -186,20 +199,23 @@ export const CustomFontsInstaller = () => {
         },
       };
 
+      
 
       await db.projects.update(projectId, dataToUpdate);
       const newProjectData = await getProjectData();
       const wp_update_option_res = await wp_update_option({
-        optionName: 'inf_config',
+        optionName: "inf_config",
         value: newProjectData,
         projectId,
         merge: true,
       });
 
       if (!wp_update_option_res.success) {
-        throw new Error(wp_update_option_res.message || "Failed to update option");
+        throw new Error(
+          wp_update_option_res.message || "Failed to update option",
+        );
       }
-    })
+    });
 
     toast.dismiss(tid);
 
@@ -253,11 +269,13 @@ export const CustomFontsInstaller = () => {
     // });
 
     // editor.load();
-    reloadRequiredInstance.emit(InfinitelyEvents.editor.require, { state: true });
+    reloadRequiredInstance.emit(InfinitelyEvents.editor.require, {
+      state: true,
+    });
     toast.success(
       <ToastMsgInfo
         msg={`${fontFiles.length} Font File Installed Successfully`}
-      />
+      />,
     );
     setFontFiles([]);
   };
@@ -328,7 +346,7 @@ export const CustomFontsInstaller = () => {
                       Delete
                     </Button>
                   </section>
-                )
+                );
               })}
             </VList>
 

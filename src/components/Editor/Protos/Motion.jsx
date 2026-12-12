@@ -25,6 +25,7 @@ import {
   preventSelectNavigation,
   setAttributesInAllPages,
   store,
+  stringifyArrayValues,
   workerCallbackMaker,
 } from "@/helpers/functions";
 import { Adder } from "@/components/Editor/Protos/Adder";
@@ -108,6 +109,8 @@ import {
   wp_get_single,
 } from "@/Apps/wordpress/functions";
 import { Select } from "@/components/Editor/Protos/Select";
+import { ShowIf } from "@/components/ShowIf";
+import { useBusyCallback } from "@/hooks/useBusyCallback";
 
 const parseValue = (value) => {
   try {
@@ -139,7 +142,7 @@ const AddNestedProps = ({
   secondDestination = [],
   className,
   motion = motionType,
-  setMotion = (motion = motionType) => { },
+  setMotion = (motion = motionType) => {},
   animation = motionAnimationType,
   animationIndex = 0,
   keys = [],
@@ -175,10 +178,10 @@ const AddNestedProps = ({
     const editeable = editNestedObject(clone, destination.concat(prop), value);
     const secondEditeable = isArray(secondDestination)
       ? editNestedObject(
-        clone,
-        secondDestination.concat(prop),
-        parseAndReturnInputIfNot(value),
-      )
+          clone,
+          secondDestination.concat(prop),
+          parseAndReturnInputIfNot(value),
+        )
       : {};
 
     setMotion({
@@ -221,15 +224,17 @@ const AddNestedProps = ({
   return (
     <section className="flex flex-col  " ref={parentAnimatedRef}>
       <section
-        className={`${className} flex  gap-2  sticky top-0 bg-surface-main ${Object.keys(getNestedValue(animation, destination) || {})?.length
-          ? "rounded-tl-lg rounded-tr-lg"
-          : "rounded-lg"
-          }`}
+        className={`${className} flex  gap-2  sticky top-0 bg-surface-main ${
+          Object.keys(getNestedValue(animation, destination) || {})?.length
+            ? "rounded-tl-lg rounded-tr-lg"
+            : "rounded-lg"
+        }`}
       >
         <Select
           className="p-[unset]"
           inputClassName="bg-surface-tertiary"
           containerClassName="bg-surface-tertiary"
+          closeAfterPressEnter={false}
           placeholder={placeholder || "Select Prop"}
           keywords={keys}
           value={value}
@@ -253,46 +258,46 @@ const AddNestedProps = ({
 
       {!!Object.entries(getNestedValue(animation, destination) || {})
         .length && (
-          <section
-            ref={animatedRef}
-            className=" flex flex-col gap-2 p-1 bg-surface-main rounded-bl-md rounded-br-md"
-          >
-            {Object.entries(getNestedValue(animation, destination) || {}).map(
-              ([key, value], index) => {
-                return (
-                  <section
-                    key={index}
-                    className="relative flex flex-col gap-2  mt-3"
-                  >
-                    {/* <h1 className="px-2 text-text-primary py-1  bg-brand-primary rounded-lg w-fit">
+        <section
+          ref={animatedRef}
+          className=" flex flex-col gap-2 p-1 bg-surface-main rounded-bl-md rounded-br-md"
+        >
+          {Object.entries(getNestedValue(animation, destination) || {}).map(
+            ([key, value], index) => {
+              return (
+                <section
+                  key={index}
+                  className="relative flex flex-col gap-2  mt-3"
+                >
+                  {/* <h1 className="px-2 text-text-primary py-1  bg-brand-primary rounded-lg w-fit">
                     {key}
                   </h1> */}
 
-                    <FitTitle className="capitalize">{key}</FitTitle>
+                  <FitTitle className="capitalize">{key}</FitTitle>
 
-                    <section className="flex  gap-2">
-                      <Input
-                        placeholder={key}
-                        className="bg-surface-tertiary w-full"
-                        value={value}
-                        onInput={(ev) => {
-                          editeProp(key, ev.target.value);
-                        }}
-                      />
-                      <SmallButton
-                        onClick={(ev) => {
-                          removeProp(key);
-                        }}
-                      >
-                        {Icons.trash("white")}
-                      </SmallButton>
-                    </section>
+                  <section className="flex  gap-2">
+                    <Input
+                      placeholder={key}
+                      className="bg-surface-tertiary w-full"
+                      value={value}
+                      onInput={(ev) => {
+                        editeProp(key, ev.target.value);
+                      }}
+                    />
+                    <SmallButton
+                      onClick={(ev) => {
+                        removeProp(key);
+                      }}
+                    >
+                      {Icons.trash("white")}
+                    </SmallButton>
                   </section>
-                );
-              },
-            )}
-          </section>
-        )}
+                </section>
+              );
+            },
+          )}
+        </section>
+      )}
     </section>
   );
 };
@@ -306,7 +311,7 @@ const ObjectComponent = ({
   animationIndex = 0,
   isTimeLine = false,
   isSplitText = false,
-  setMotion = (motion = motionType) => { },
+  setMotion = (motion = motionType) => {},
 }) => {
   const addValue = (value, prop) => {
     if (isTimeLine || isSplitText) {
@@ -337,10 +342,10 @@ const ObjectComponent = ({
     );
     const secondEditeable = isArray(secondDestination)
       ? editNestedObject(
-        clone,
-        secondDestination.concat(prop),
-        parseValue(value),
-      )
+          clone,
+          secondDestination.concat(prop),
+          parseValue(value),
+        )
       : {};
 
     const editableValue = getNestedValue(editeable, destination.concat(prop));
@@ -352,7 +357,8 @@ const ObjectComponent = ({
       !isBoolean(editableValue) &&
       (isUndefined(editableValue) ||
         isNull(editableValue) ||
-        isNaN(editableValue))
+        isNaN(editableValue) ||
+        editableValue === "")
     ) {
       removeNestedKey(editeable, destination.concat(prop));
     }
@@ -372,7 +378,8 @@ const ObjectComponent = ({
       !isBoolean(secondEditableValue) &&
       (isUndefined(secondEditableValue) ||
         isNull(secondEditableValue) ||
-        isNaN(secondEditableValue))
+        isNaN(secondEditableValue) ||
+        secondEditableValue === "")
     ) {
       removeNestedKey(secondEditeable, secondDestination.concat(prop));
     }
@@ -489,29 +496,23 @@ const ObjectComponent = ({
             ) : isArray(value) ? (
               <Select
                 placeholder={key}
-                value={
-                  isPlainObject(
-                    getNestedValue(isTimeLine ? motion : animation, [
-                      ...destination,
-                      key,
-                    ]),
-                  )
-                    ? ""
-                    : getNestedValue(isTimeLine ? motion : animation, [
-                      ...destination,
-                      key,
-                    ])
-                }
-                keywords={value}
+                value={(() => {
+                  const val = getNestedValue(isTimeLine ? motion : animation, [
+                    ...destination,
+                    key,
+                  ]);
+                  return isString(val) ? val : JSON.stringify(val);
+                })()}
+                keywords={stringifyArrayValues(value)}
                 onAll={(value) => {
-                  console.log(
-                    "from select : ",
-                    [...destination, key],
-                    getNestedValue(isTimeLine ? motion : animation, [
-                      ...destination,
-                      key,
-                    ]),
-                  );
+                  // console.log(
+                  //   "from select : ",
+                  //   [...destination, key],
+                  //   getNestedValue(isTimeLine ? motion : animation, [
+                  //     ...destination,
+                  //     key,
+                  //   ]),
+                  // );
 
                   addValue(value, key);
                 }}
@@ -534,15 +535,15 @@ const ObjectComponent = ({
                     ]),
                   )
                     ? stringify(
-                      getNestedValue(isTimeLine ? motion : animation, [
+                        getNestedValue(isTimeLine ? motion : animation, [
+                          ...destination,
+                          key,
+                        ]),
+                      )
+                    : getNestedValue(isTimeLine ? motion : animation, [
                         ...destination,
                         key,
                       ]),
-                    )
-                    : getNestedValue(isTimeLine ? motion : animation, [
-                      ...destination,
-                      key,
-                    ]),
                   onChange: (value) => {
                     addValue(value, key);
                   },
@@ -552,17 +553,25 @@ const ObjectComponent = ({
               <Input
                 placeholder={key}
                 value={
-                  isPlainObject(
-                    getNestedValue(isTimeLine ? motion : animation, [
-                      ...destination,
-                      key,
-                    ]),
-                  )
-                    ? ""
-                    : getNestedValue(isTimeLine ? motion : animation, [
-                      ...destination,
-                      key,
-                    ])
+                  // isPlainObject(
+                  //   getNestedValue(isTimeLine ? motion : animation, [
+                  //     ...destination,
+                  //     key,
+                  //   ]),
+                  // )
+                  //   ? ""
+                  //   : getNestedValue(isTimeLine ? motion : animation, [
+                  //       ...destination,
+                  //       key,
+                  //     ])
+
+                  (() => {
+                    const val = getNestedValue(
+                      isTimeLine ? motion : animation,
+                      [...destination, key],
+                    );
+                    return isString(val) ? val : JSON.stringify(val);
+                  })()
                 }
                 className="bg-surface-secondary w-full border-[4px]  border-[#1e293b!important]"
                 onInput={(ev) => {
@@ -580,9 +589,9 @@ const ObjectComponent = ({
 const SwitcherSection = ({
   defaultValue,
   title = "",
-  onActive = () => { },
-  onUnActive = () => { },
-  onSwitch = () => { },
+  onActive = () => {},
+  onUnActive = () => {},
+  onSwitch = () => {},
 }) => {
   return (
     <section className="flex justify-between gap-2 items-center p-2 bg-surface-tertiary rounded-lg">
@@ -601,7 +610,7 @@ const SwitcherSection = ({
 
 const ScrollTriggerOptions = ({
   motion = motionType,
-  setMotion = (motion = motionType) => { },
+  setMotion = (motion = motionType) => {},
   animation = motionAnimationType,
   singleTitle = "",
   multiTitle = "",
@@ -741,10 +750,10 @@ const ScrollTriggerOptions = ({
                     value={
                       isTimeLine
                         ? motion.timelineScrollTriggerOptions?.singleOptions?.[
-                        item
-                        ]
+                            item
+                          ]
                         : animation?.[main]?.scrollTriggerOptions
-                          ?.singleOptions?.[item]
+                            ?.singleOptions?.[item]
                     }
                     onInput={(ev) => {
                       if (isTimeLine) {
@@ -784,9 +793,9 @@ const ScrollTriggerOptions = ({
                       value={
                         isTimeLine
                           ? motion?.timelineScrollTriggerOptions
-                            ?.multiOptions?.[key]
+                              ?.multiOptions?.[key]
                           : animation?.[main]?.scrollTriggerOptions
-                            ?.multiOptions?.[key]
+                              ?.multiOptions?.[key]
                       }
                       placeholder={key}
                       keywords={value}
@@ -816,7 +825,7 @@ const ScrollTriggerOptions = ({
 
 const FromTo = ({
   motion = motionType,
-  setMotion = (motion = motionType) => { },
+  setMotion = (motion = motionType) => {},
   animation = motionAnimationType,
   animationIndex = 0,
 }) => {
@@ -1068,7 +1077,7 @@ const FromTo = ({
 
 const Timeline = ({
   motion = motionType,
-  setMotion = (motion = motionType) => { },
+  setMotion = (motion = motionType) => {},
 }) => {
   return (
     <section className="flex flex-col gap-3">
@@ -1105,14 +1114,14 @@ const Timeline = ({
 
 const SplitText = ({
   motion = motionType,
-  setMotion = (motion = motionType) => { },
+  setMotion = (motion = motionType) => {},
 }) => {
   return (
     <section className="flex flex-col gap-3">
       <section className="flex  gap-2 flex-col ">
         <FitTitle className={`flex justify-center items-center`}>name</FitTitle>
         <Input
-          value={motion.timeLineName || ""}
+          value={motion.splitTextName || ""}
           onInput={(ev) => {
             setMotion({ ...motion, splitTextName: ev.target.value });
           }}
@@ -1163,6 +1172,7 @@ export const Motion = () => {
   const [motionKeys, setMotionKeys] = useState([]);
   const [isInstance, setIsInstance] = useState(false);
   const [editeAsMain, setEditeAsMain] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [mainId, setMainId] = useState("");
   const [instanceId, setInstanceId] = useState("");
   const motionUploader = useRef();
@@ -1252,13 +1262,14 @@ export const Motion = () => {
       return;
     // console.log("bonbone");
     (async () => {
-
-
-
       const updateAttributes = async (forceUpdateOlds = false) => {
-        let gsap_script_loop = { 'v-gsap': '' };
+        let gsap_script_loop = { "v-gsap": "" };
         if (motion?.isLoop) {
-          gsap_script_loop["v-gsap"] = buildGsapMotionsScript({ [motion.id]: motion }, false, true);
+          gsap_script_loop["v-gsap"] = buildGsapMotionsScript(
+            { [motion.id]: motion },
+            false,
+            true,
+          );
         }
 
         editor
@@ -1268,7 +1279,7 @@ export const Motion = () => {
             cmp.addAttributes({
               ...(forceUpdateOlds ? { [motionId]: motion.id } : {}),
               // ...(motion?.isLoop ? gsap_script_loop : {})
-              ...gsap_script_loop
+              ...gsap_script_loop,
             });
           });
 
@@ -1279,7 +1290,7 @@ export const Motion = () => {
             cmp.addAttributes({
               ...(forceUpdateOlds ? { [mainMotionId]: motion.id } : {}),
               // ...(motion?.isLoop ? gsap_script_loop : {})
-              ...gsap_script_loop
+              ...gsap_script_loop,
             });
           });
 
@@ -1288,25 +1299,26 @@ export const Motion = () => {
         await doInNormalAsync(async () => {
           const res = await setAttributesInAllPages({
             selectors: {
-              ...(forceUpdateOlds ? {
-                [`[${motionId}="${oldMotionIdRef.current}"]`]: {
-                  [motionId]: motion.id,
-                },
-                [`[${mainMotionId}="${oldMotionIdRef.current}"]`]: {
-                  [mainMotionId]: motion.id,
-                }
-              } : {}),
+              ...(forceUpdateOlds
+                ? {
+                    [`[${motionId}="${oldMotionIdRef.current}"]`]: {
+                      [motionId]: motion.id,
+                    },
+                    [`[${mainMotionId}="${oldMotionIdRef.current}"]`]: {
+                      [mainMotionId]: motion.id,
+                    },
+                  }
+                : {}),
               // ...(motion?.isLoop ? gsap_script_loop : {})
-              ...gsap_script_loop
+              ...gsap_script_loop,
             },
           });
-        })
+        });
 
         console.log(`update motion: after done is loop`);
-
       };
 
-      console.log('update motion: is loop : ', motion.isLoop);
+      console.log("update motion: is loop : ", motion.isLoop);
       await updateAttributes();
 
       if (
@@ -1314,22 +1326,16 @@ export const Motion = () => {
         oldMotionIdRef.current &&
         oldMotionIdRef.current !== motion.id
       ) {
-
         await updateAttributes(true);
-
 
         console.log("old mId ref : ", oldMotionIdRef.current, res, motion);
         // store({} , editor)
       }
 
-
-
-
       oldMotionIdRef.current = motion.id || "";
-      motion.id && await updateDB(motion);
+      motion.id && (await updateDB(motion));
       console.log("motion", motion);
     })();
-
   }, [motion, editor]);
 
   useEffect(() => {
@@ -1374,7 +1380,7 @@ export const Motion = () => {
    * @param {import('@/helpers/types').MotionType} newMotion
    * @returns
    */
-  const updateDB = async (newMotion, callback = () => { }) => {
+  const updateDB = async (newMotion, callback = () => {}) => {
     if (!newMotion?.id) return;
     const projectData = await getProjectData();
     const { projectSettings } = getProjectSettings();
@@ -1383,7 +1389,8 @@ export const Motion = () => {
       ...new Set([...newMotion.pages, localStorage.getItem(current_page_id)]),
     ];
 
-    doInWordpress(() => { ///do not forget to complete is loop in wordpress///
+    doInWordpress(() => {
+      ///do not forget to complete is loop in wordpress///
       const wp_post = getWpPageConfig();
       const cloneFromClone = cloneDeep(clone);
       const instancesClone = cloneDeep(cloneFromClone.instances || {});
@@ -1459,27 +1466,15 @@ export const Motion = () => {
         });
       });
     }, 10);
-    // projectData.motions = {
-    //   ...projectData.motions,
-    //   ...newMotions,
-    // };
-
-    // pageBuilderWorker.postMessage({
-    //   command: "sendPreviewPageToServiceWorker",
-    //   props: {
-    //     projectData,
-    //     pageUrl: `pages/${localStorage.getItem(current_page_id)}.html`,
-    //     pageName: localStorage.getItem(current_page_id),
-    //     editorData: {},
-    //   },
-    // });
   };
 
   const getMotion = async (id) => {
+    setLoading(true);
     if (!id) {
       console.log("no id");
 
       setMotion({ ...cloneDeep(motionType) });
+      setLoading(false);
       return;
     }
     const projectData = await getProjectData();
@@ -1487,371 +1482,408 @@ export const Motion = () => {
     console.log("current motion : ", currentMotion, projectData.motions, id);
 
     setMotion(currentMotion ? { ...currentMotion, id } : { ...motionType, id });
-    // await doInNormalAsync(async () => {
-    //   if (!id) {
-    //     console.log("no id");
-
-    //     setMotion({ ...cloneDeep(motionType) });
-    //     return;
-    //   }
-    //   const projectData = await getProjectData();
-    //   const currentMotion = projectData?.motions?.[id];
-    //   console.log("current motion : ", currentMotion, projectData.motions, id);
-
-    //   setMotion(
-    //     currentMotion ? { ...currentMotion, id } : { ...motionType, id },
-    //   );
-    // });
-
-    // await doInWordpressAsync(async () => {
-    //   if (!id) {
-    //     console.log("no wp id");
-    //     const res = await wp_create_single({
-    //       endpoint: "inf_motions",
-    //       projectId,
-    //       body: {
-    //         meta: {
-
-    //           inf_meta: {
-    //             json: cloneDeep(motionType),
-    //             script: "",
-    //           },
-    //         },
-    //       },
-    //     });
-    //     console.log("res motion created from wp :", res);
-
-    //     setMotion({ ...cloneDeep(motionType) });
-    //     return;
-    //   }
-    //   const motionPost = await wp_get({
-    //     endpoint: "inf_motions",
-    //     projectId,
-    //     params: {
-    //       slug: id,
-    //     },
-    //   });
-    //   console.log("res motion done it from wp :", motionPost);
-    // });
+    setLoading(false);
   };
 
-  const deleteMotion = async (id) => {
-    const sle = editor.getSelected();
-    if (!id || !sle) return;
-    const cnfrm = confirm(
-      `Are you sure you want to delete those motions? All instances will be removed from all pages, and you won’t be able to undo them on other pages (but you can undo them on the current page; symbols are exceptions)`,
-    );
-    if (!cnfrm) return;
-    const { projectSettings } = getProjectSettings();
-    const projectData = await getProjectData();
-    editor
-      .getWrapper()
-      .find(`[${motionId}="${id}"] , [${mainMotionId}="${id}"]`)
-      .forEach((cmp) => {
-        cmp.removeAttributes([motionId, motionInstanceId, mainMotionId]);
-      });
-    delete projectData.motions[id];
-    infinitelyWorker.postMessage({
-      command: "deleteAllMotionsById",
-      props: {
-        projectId: +localStorage.getItem(current_project_id),
-        mId: id,
-      },
-    });
-    /**
-     *
-     * @param {MessageEvent} ev
-     */
-    const callback = (ev) => {
-      const { command, props } = ev.data;
-      if (command == "motion-delete" && props.done) {
-        console.log("motion-deleted successfully");
-
-        infinitelyWorker.postMessage({
-          command: "updateDB",
-          props: {
-            projectId: +localStorage.getItem(current_project_id),
-            data: { motions: projectData.motions },
-            updatePreviewPages: projectSettings.enable_auto_save,
-            pageName: localStorage.getItem(current_page_id),
-            projectSetting: projectSettings,
-          },
-        });
-      }
-
-      infinitelyWorker.removeEventListener("message", callback);
-    };
-
-    infinitelyWorker.addEventListener("message", callback);
-
-    // preventSelectNavigation(editor,sle)
-    initToolbar(editor, sle);
-    setIsInstance(false);
-    setEditeAsMain(true);
-    setInstanceId("");
-    setMainId("");
-    preventSelectNavigation(editor, sle);
-    toast.success(<ToastMsgInfo msg={`Motion delete successfully👍`} />);
-  };
-
-  const addAnimation = () => {
-    const id = motion?.id ? motion.id : uniqueId(`mt${uniqueID()}`);
-    const pageId = localStorage.getItem(current_page_id);
-    const sle = editor.getSelected();
-    if (!sle) return;
-    const attrs = sle.getAttributes();
-    let mId = attrs[motionId] || attrs[mainMotionId];
-    if (!mId) {
-      sle.addAttributes({ [motionId]: id });
-      setMainId(id);
-    }
-
-    /**
-     * @type {import('@/helpers/types').MotionType}
-     */
-    const newMotion = {
-      ...(motion || {}),
-      id,
-      ...(motion.isTimeLine && { timeLineName: id }),
-      pages: [...new Set([...(motion.pages ? motion.pages : []), pageId])],
-      animations: [
-        ...(motion?.animations || []),
-        {
-          ...initialMotionAnimation,
-          name: uniqueId(`mt${uniqueID()}`),
-          ...(!motion?.animations?.length ? { selector: `self` } : {}),
-        },
-      ],
-    };
-
-    setMotion(newMotion);
-    initToolbar(editor, sle);
-  };
-
-  const removeAnimation = (index) => {
-    const newAnimations = motion.animations.filter((_, i) => i !== index);
-
-    if (!newAnimations.length && motion.id) {
-      // console.log("no length");
-
-      // const sle = editor?.getSelected();
-      // if (sle) {
-      //   sle.removeAttributes([motionId, mainMotionId]);
-      //   // preventSelectNavigation(editor, sle);
-      //   initToolbar(editor, sle);
-      // }
+  const [deleteMotion, { isLoading: isDeletingMotion }] = useBusyCallback(
+    async (id) => {
+      const sle = editor.getSelected();
+      if (!id || !sle) return;
       const cnfrm = confirm(
-        Object.keys(motion.instances || {}).length
-          ? `You will remove all instance too , Are you sure ?`
-          : `Are you sure to remove motion ?`,
+        `Are you sure you want to delete those motions? All instances will be removed from all pages, and you won’t be able to undo them on other pages (but you can undo them on the current page; symbols are exceptions)`,
       );
       if (!cnfrm) return;
-      deleteMotion(motion.id);
-      setMotion({ ...motionType, id: "" });
+      const { projectSettings } = getProjectSettings();
+      const projectData = await getProjectData();
+      editor
+        .getWrapper()
+        .find(`[${motionId}="${id}"] , [${mainMotionId}="${id}"]`)
+        .forEach((cmp) => {
+          cmp.removeAttributes([motionId, motionInstanceId, mainMotionId]);
+        });
+      delete projectData.motions[id];
+      infinitelyWorker.postMessage({
+        command: "deleteAllMotionsById",
+        props: {
+          projectId: +localStorage.getItem(current_project_id),
+          mId: id,
+        },
+      });
+      /**
+       *
+       * @param {MessageEvent} ev
+       */
+      const callback = (ev) => {
+        const { command, props } = ev.data;
+        if (command == "motion-delete" && props.done) {
+          console.log("motion-deleted successfully");
+
+          infinitelyWorker.postMessage({
+            command: "updateDB",
+            props: {
+              projectId: +localStorage.getItem(current_project_id),
+              data: { motions: projectData.motions },
+              updatePreviewPages: projectSettings.enable_auto_save,
+              pageName: localStorage.getItem(current_page_id),
+              projectSetting: projectSettings,
+            },
+          });
+        }
+
+        infinitelyWorker.removeEventListener("message", callback);
+      };
+
+      infinitelyWorker.addEventListener("message", callback);
+
+      // preventSelectNavigation(editor,sle)
+      initToolbar(editor, sle);
       setIsInstance(false);
       setEditeAsMain(true);
       setInstanceId("");
       setMainId("");
       preventSelectNavigation(editor, sle);
-    } else {
-      const newMotion = { ...motion, animations: newAnimations };
+      toast.success(<ToastMsgInfo msg={`Motion delete successfully👍`} />);
+    },
+  );
+
+  const [addAnimation, { isLoading: isAddingAnimation }] = useBusyCallback(
+    () => {
+      const id = motion?.id ? motion.id : uniqueId(`mt${uniqueID()}`);
+      const pageId = localStorage.getItem(current_page_id);
+      const sle = editor.getSelected();
+      if (!sle) return;
+      const attrs = sle.getAttributes();
+      let mId = attrs[motionId] || attrs[mainMotionId];
+      if (!mId) {
+        sle.addAttributes({ [motionId]: id });
+        setMainId(id);
+      }
+
+      /**
+       * @type {import('@/helpers/types').MotionType}
+       */
+      const newMotion = {
+        ...(motion || {}),
+        id,
+        ...(motion.isTimeLine && { timeLineName: id }),
+        pages: [...new Set([...(motion.pages ? motion.pages : []), pageId])],
+        animations: [
+          ...(motion?.animations || []),
+          {
+            ...initialMotionAnimation,
+            name: uniqueId(`mt${uniqueID()}`),
+            ...(!motion?.animations?.length ? { selector: `self` } : {}),
+          },
+        ],
+      };
+
       setMotion(newMotion);
-    }
-  };
+      initToolbar(editor, sle);
+    },
+  );
 
-  const removeInstance = async () => {
-    const sle = editor.getSelected();
-    console.log(isInstance, instanceId, sle, mainId, "midd");
+  const [removeAnimation, { loading: isRemoveAnimationLoading }] =
+    useBusyCallback((index) => {
+      const newAnimations = motion.animations.filter((_, i) => i !== index);
 
-    if (!(isInstance && instanceId && sle && mainId)) return;
-    const projectData = await getProjectData();
-    sle.removeAttributes([mainMotionId, motionInstanceId, motionId]);
-    delete projectData.motions[mainId].instances[instanceId];
-    await infinitelyWorker.postMessage({
-      command: "updateDB",
-      props: {
-        projectId: +localStorage.getItem(current_project_id),
-        data: { motions: projectData.motions },
-      },
+      if (!newAnimations.length && motion.id) {
+        // console.log("no length");
+
+        // const sle = editor?.getSelected();
+        // if (sle) {
+        //   sle.removeAttributes([motionId, mainMotionId]);
+        //   // preventSelectNavigation(editor, sle);
+        //   initToolbar(editor, sle);
+        // }
+        const cnfrm = confirm(
+          Object.keys(motion.instances || {}).length
+            ? `You will remove all instance too , Are you sure ?`
+            : `Are you sure to remove motion ?`,
+        );
+        if (!cnfrm) return;
+        deleteMotion(motion.id);
+        setMotion({ ...motionType, id: "" });
+        setIsInstance(false);
+        setEditeAsMain(true);
+        setInstanceId("");
+        setMainId("");
+        preventSelectNavigation(editor, sle);
+      } else {
+        const newMotion = { ...motion, animations: newAnimations };
+        setMotion(newMotion);
+      }
     });
-    // preventSelectNavigation(editor,sle)
-    initToolbar(editor, sle);
-    setInstanceId("");
-    setIsInstance(false);
-    setEditeAsMain(true);
-    preventSelectNavigation(editor, sle);
-    // const firstMotionCmp = editor
-    //   .getWrapper()
-    //   .find(`[${motionId}="${mainId}"]`)[0];
-    // firstMotionCmp && preventSelectNavigation(editor, firstMotionCmp);
-  };
+
+  const [removeInstance, { isLoading: isRemovingInstance }] = useBusyCallback(
+    async () => {
+      const sle = editor.getSelected();
+      console.log(isInstance, instanceId, sle, mainId, "midd");
+
+      if (!(isInstance && instanceId && sle && mainId)) return;
+      const projectData = await getProjectData();
+      sle.removeAttributes([mainMotionId, motionInstanceId, motionId]);
+      delete projectData.motions[mainId].instances[instanceId];
+      await infinitelyWorker.postMessage({
+        command: "updateDB",
+        props: {
+          projectId: +localStorage.getItem(current_project_id),
+          data: { motions: projectData.motions },
+        },
+      });
+      // preventSelectNavigation(editor,sle)
+      initToolbar(editor, sle);
+      setInstanceId("");
+      setIsInstance(false);
+      setEditeAsMain(true);
+      preventSelectNavigation(editor, sle);
+      // const firstMotionCmp = editor
+      //   .getWrapper()
+      //   .find(`[${motionId}="${mainId}"]`)[0];
+      // firstMotionCmp && preventSelectNavigation(editor, firstMotionCmp);
+    },
+  );
 
   const copyInstance = async () => {
     await navigator.clipboard.writeText(instanceId);
     toast.success(<ToastMsgInfo msg={`Instance id copied successfully👍`} />);
   };
 
-  const cloneMotion = async (targetId) => {
-    const sle = editor?.getSelected?.();
-    if (!targetId) {
-      toast.warn(<ToastMsgInfo msg={"Selecte Motion To Edite"} />);
-      return;
-    } else if (!editor || !sle) {
-      toast.warn(<ToastMsgInfo msg={"Selecte Element To Edite"} />);
-      return;
-    }
-    const projectData = await getProjectData();
-    const motions = projectData.motions;
-    const targetMotion = motions[targetId];
-    const clone = cloneDeep(targetMotion);
-    const newId = uniqueId(`mt${uniqueID()}`);
-    clone.id = newId;
-    for (const animation of clone.animations) {
-      animation.name = uniqueId(`varName_${uniqueID()}${random(99, 999)}`);
-    }
-    ((clone.instances = {}), (clone.isInstance = false));
-    sle.addAttributes({ [motionId]: newId });
-    initToolbar(editor, sle);
-    await updateDB(clone);
-    setMotion(clone);
-  };
-
-  const createInstance = async (targetId) => {
-    const sle = editor?.getSelected?.();
-    if (!targetId) {
-      toast.warn(<ToastMsgInfo msg={"Selecte Motion To Edite"} />);
-      return;
-    } else if (!editor || !sle) {
-      toast.warn(<ToastMsgInfo msg={"Selecte Element To Edite"} />);
-      return;
-    }
-    const projectData = await getProjectData();
-    const targetMotion = projectData.motions[targetId];
-    const instanceId = uniqueId(`mt${uniqueID()}`);
-    targetMotion.instances = {
-      ...targetMotion.instances,
-      [instanceId]: {
-        id: instanceId,
-        page: localStorage.getItem(current_page_id),
-      },
-    };
-    console.log("motion instance should created");
-    sle.addAttributes({
-      [motionInstanceId]: instanceId,
-      [mainMotionId]: targetId,
-    });
-
-    await updateDB(targetMotion, () => {
+  const [cloneMotion, { isLoading: isCloningMotion }] = useBusyCallback(
+    async (targetId) => {
+      const sle = editor?.getSelected?.();
+      if (!targetId) {
+        toast.warn(<ToastMsgInfo msg={"Selecte Motion To Edite"} />);
+        return;
+      } else if (!editor || !sle) {
+        toast.warn(<ToastMsgInfo msg={"Selecte Element To Edite"} />);
+        return;
+      }
+      const projectData = await getProjectData();
+      const motions = projectData.motions;
+      const targetMotion = motions[targetId];
+      const clone = cloneDeep(targetMotion);
+      const newId = uniqueId(`mt${uniqueID()}`);
+      clone.id = newId;
+      for (const animation of clone.animations) {
+        animation.name = uniqueId(`varName_${uniqueID()}${random(99, 999)}`);
+      }
+      ((clone.instances = {}), (clone.isInstance = false));
+      sle.addAttributes({ [motionId]: newId });
       initToolbar(editor, sle);
+      await updateDB(clone);
+      setMotion(clone);
+    },
+  );
+
+  const [createInstance, { isLoading: isCreatingInstance }] = useBusyCallback(
+    async (targetId) => {
+      const tid = toast.loading(<ToastMsgInfo msg="Creating Instance..." />);
+
+      try {
+        const sle = editor?.getSelected?.();
+        if (!targetId) {
+          toast.warn(<ToastMsgInfo msg={"Selecte Motion To Edite"} />);
+          return;
+        } else if (!editor || !sle) {
+          toast.warn(<ToastMsgInfo msg={"Selecte Element To Edite"} />);
+          return;
+        }
+        const projectData = await getProjectData();
+        const targetMotion = projectData.motions[targetId];
+        const instanceId = uniqueId(`mt${uniqueID()}`);
+        targetMotion.instances = {
+          ...targetMotion.instances,
+          [instanceId]: {
+            id: instanceId,
+            page: localStorage.getItem(current_page_id),
+          },
+        };
+        console.log("motion instance should created");
+        sle.addAttributes({
+          [motionInstanceId]: instanceId,
+          [mainMotionId]: targetId,
+        });
+
+        await updateDB(targetMotion, () => {
+          initToolbar(editor, sle);
+          preventSelectNavigation(editor, sle);
+          toast.done(tid);
+          toast.success(<ToastMsgInfo msg="Instance Created Successfully" />);
+        });
+      } catch (error) {
+        toast.dismiss(tid);
+        console.error(error);
+        toast.error(<ToastMsgError msg={error.message} />);
+      }
+      // const projectSettings = getProjectSettings();
+      // const oldSelectValue =
+      //   projectSettings.projectSettings.navigate_to_style_when_Select;
+      // projectSettings.set({ navigate_to_style_when_Select: false });
+
+      // setInstanceId(instanceId);
+      // editor.select(null);
+      // editor.select(sle);
+      // projectSettings.set({ navigate_to_style_when_Select: oldSelectValue });
+      // setIsInstance(true);
+      // setEditeAsMain(false);
+      // setMotion(targetMotion);
+    },
+  );
+
+  const [makeItAsMain, { isLoading: isMakingItAsMain }] = useBusyCallback(
+    (targetId) => {
+      const sle = editor?.getSelected?.();
+      if (!sle) return;
+
+      editor
+        .getWrapper()
+        .find(`[${motionId}="${targetId}"]`)
+        .forEach((cmp) => {
+          cmp.removeAttributes([motionId, motionInstanceId, mainMotionId]);
+        });
+      sle.addAttributes({ [motionId]: targetId });
       preventSelectNavigation(editor, sle);
-    });
-    // const projectSettings = getProjectSettings();
-    // const oldSelectValue =
-    //   projectSettings.projectSettings.navigate_to_style_when_Select;
-    // projectSettings.set({ navigate_to_style_when_Select: false });
+      console.log("replace main done", targetId);
+    },
+  );
 
-    // setInstanceId(instanceId);
-    // editor.select(null);
-    // editor.select(sle);
-    // projectSettings.set({ navigate_to_style_when_Select: oldSelectValue });
-    // setIsInstance(true);
-    // setEditeAsMain(false);
-    // setMotion(targetMotion);
-  };
+  const [downloadMotion, { isLoading: isDownloadingMotion }] = useBusyCallback(
+    async (targetId) => {
+      if (!targetId) return;
+      const projectData = await getProjectData();
+      const targetMotion = projectData.motions[targetId];
+      downloadFile({
+        filename: `motion-${targetId}.json`,
+        content: JSON.stringify(targetMotion),
+        type: "application/json",
+      });
+    },
+  );
 
-  const downloadMotion = async (targetId) => {
-    if (!targetId) return;
-    const projectData = await getProjectData();
-    const targetMotion = projectData.motions[targetId];
-    downloadFile({
-      filename: `motion-${targetId}.json`,
-      content: JSON.stringify(targetMotion),
-      type: "application/json",
-    });
-  };
+  const [uploadMotion, { isLoading: isUploadingMotion }] = useBusyCallback(
+    async (ev) => {
+      console.log(ev);
 
-  const uploadMotion = async (ev) => {
-    console.log(ev);
+      /**
+       * @type {File}
+       */
+      const file = ev.target.files[0];
+      if (!file) return;
+      /**
+       * @type {import('@/helpers/types').MotionType}
+       */
+      const motionUploaded = JSON.parse(await file.text());
+      const sle = editor.getSelected();
+      console.log("upload start : ");
+      if (!motionUploaded || !sle) return;
+      if (!(motionUploaded.id && isArray(motionUploaded.animations))) {
+        ev.target.value = "";
+        toast.error(<ToastMsgInfo msg={`Motion is not valid 🤨`} />);
+        return;
+      }
+      const projectData = await getProjectData();
+      if (projectData.motions[motionUploaded.id]) {
+        const cnfrm = confirm(
+          `Motion with the same id (${motionUploaded.id}) already exists , Do you want to overwrite it (Id will overwrite too) ?`,
+        );
+        if (!cnfrm) {
+          const newCnfrm = confirm(
+            `Do you want to import as a new motion with a new id ?`,
+          );
+          if (!newCnfrm) {
+            ev.target.value = "";
+            return;
+          }
+          motionUploaded.id = uniqueId(`mt${uniqueID()}`);
+        }
+      } else if (motionUploaded.id != mainId) {
+        console.log("elsooooooooooo");
 
-    /**
-     * @type {File}
-     */
-    const file = ev.target.files[0];
-    if (!file) return;
-    /**
-     * @type {import('@/helpers/types').MotionType}
-     */
-    const motionUploaded = JSON.parse(await file.text());
-    const sle = editor.getSelected();
-    console.log("upload start : ");
-    if (!motionUploaded || !sle) return;
-    if (!(motionUploaded.id && isArray(motionUploaded.animations))) {
-      ev.target.value = "";
-      toast.error(<ToastMsgInfo msg={`Motion is not valid 🤨`} />);
-      return;
-    }
-    const projectData = await getProjectData();
-    if (projectData.motions[motionUploaded.id]) {
-      const cnfrm = confirm(
-        `Motion with the same id (${motionUploaded.id}) already exists , Do you want to overwrite it (Id will overwrite too) ?`,
-      );
-      if (!cnfrm) {
         const newCnfrm = confirm(
-          `Do you want to import as a new motion with a new id ?`,
+          `Do you want to overwrite current motion (Id will overwrite too) ?`,
         );
         if (!newCnfrm) {
-          ev.target.value = "";
-          return;
-        }
-        motionUploaded.id = uniqueId(`mt${uniqueID()}`);
-      }
-    } else if (motionUploaded.id != mainId) {
-      console.log("elsooooooooooo");
-
-      const newCnfrm = confirm(
-        `Do you want to overwrite current motion (Id will overwrite too) ?`,
-      );
-      if (!newCnfrm) {
-        const createNewWithNewId = confirm(
-          `Do you want to import as a new motion with a new id ?`,
-        );
-        if (createNewWithNewId) {
-          motionUploaded.id = uniqueId(`mt${uniqueID()}`);
-        } else {
-          ev.target.value = "";
-          return;
+          const createNewWithNewId = confirm(
+            `Do you want to import as a new motion with a new id ?`,
+          );
+          if (createNewWithNewId) {
+            motionUploaded.id = uniqueId(`mt${uniqueID()}`);
+          } else {
+            ev.target.value = "";
+            return;
+          }
         }
       }
-    }
-    motion.instances && (motionUploaded.instances = motion.instances);
-    sle.addAttributes({ [motionId]: motionUploaded.id });
-    await updateDB(motionUploaded);
-    setMotion(motionUploaded);
-    initToolbar(editor, sle);
-    ev.target.value = "";
-    // reSelect();
-    // preventSelectNavigation(editor , sle)
-  };
+      motion.instances && (motionUploaded.instances = motion.instances);
+      sle.addAttributes({ [motionId]: motionUploaded.id });
+      await updateDB(motionUploaded);
+      setMotion(motionUploaded);
+      initToolbar(editor, sle);
+      ev.target.value = "";
+      // reSelect();
+      // preventSelectNavigation(editor , sle)
+    },
+  );
 
   const onLoop = () => {
-    setMotion({ ...motion, isLoop: true })
+    setMotion({ ...motion, isLoop: true });
   };
 
   const onUnLoop = () => {
-    setMotion({ ...motion, isLoop: false })
+    setMotion({ ...motion, isLoop: false });
   };
 
+  const isDisabled =
+    isDeletingMotion ||
+    isAddingAnimation ||
+    isRemoveAnimationLoading ||
+    isRemovingInstance ||
+    isCloningMotion ||
+    isCreatingInstance ||
+    isMakingItAsMain ||
+    isDownloadingMotion ||
+    isUploadingMotion;
+
   return (
-    <Memo className="h-full">
+    <Memo className="h-full max-h-full grow-0 flex flex-col w-full">
       <UndoRedoContainer
         defaultValue={mType}
-        className="h-full"
+        className="relative h-full max-h-full grow-0 w-full flex flex-col"
         showProp="motionBuilder"
         state={[motion, setMotion]}
       >
+        <ShowIf condition={isInstance && !editeAsMain}>
+          {() => {
+            document.body.click(); // To close any tooltip
+            return (
+              <section className="absolute left-0 top-[0] w-full  min-h-full backdrop-blur-md z-[999999999] rounded-lg p-2">
+                <section className="sticky top-0 flex flex-col gap-3 items-center p-2 py-3 bg-surface-secondary rounded-lg">
+                  {Icons.info({
+                    fill: "yellow",
+                    strokeColor: "yellow",
+                    width: 30,
+                    height: 30,
+                  })}
+                  <p className="text-center text-text-primary font-semibold">
+                    You can’t edite instance of "{mainId}" motion , If you wanna
+                    to edite so you should edite as main
+                  </p>
+                  <Button
+                    onClick={(ev) => {
+                      setEditeAsMain(true);
+                    }}
+                  >
+                    Edite As Main
+                  </Button>
+                </section>
+              </section>
+            );
+          }}
+        </ShowIf>
+
         <section
           // ref={autoAnimateRef}
-          className="flex flex-col gap-2 w-full relative mt-2 animate-go-to auto-animate"
+          className="flex flex-col gap-2 w-full relative animate-go-to auto-animate h-full max-h-full overflow-y-auto hideScrollBar"
         >
           <input
             ref={motionUploader}
@@ -1860,184 +1892,80 @@ export const Motion = () => {
             hidden
             onChange={uploadMotion}
           />
-          {isInstance && !editeAsMain && (
-            <section className="absolute left-0 top-[0] w-full h-full min-h-full backdrop-blur-md z-[1050] rounded-lg p-2">
-              <section className="sticky top-0 flex flex-col gap-3 items-center p-2 py-3 bg-surface-secondary rounded-lg">
-                {Icons.info({
-                  fill: "yellow",
-                  strokeColor: "yellow",
-                  width: 30,
-                  height: 30,
-                })}
-                <p className="text-center text-text-primary font-semibold">
-                  You can’t edite instance , If you wanna to edite so you should
-                  edite as main
-                </p>
-                <Button
-                  onClick={(ev) => {
-                    setEditeAsMain(true);
-                  }}
+
+          <ShowIf condition={!!motion?.animations?.length}>
+            {() => (
+              <>
+                <ScrollableToolbar
+                  className="p-2  flex  justify-between rounded-lg bg-surface-tertiary !z-[11140]  sticky top-0 shrink-0 "
+                  space={2}
                 >
-                  Edite As Main
-                </Button>
-              </section>
-            </section>
-          )}
-          {!!motion?.animations?.length ? (
-            <>
-              <ScrollableToolbar
-                className="p-2  flex  justify-between rounded-lg bg-surface-tertiary sticky top-0 z-[40]"
-                space={2}
-              >
-                {controllerIcons
-                  .reverse()
-                  .map(({ icon, methods, tooltipTitle }, index) => {
-                    return (
-                      <button
-                        key={index}
-                        id={`motion-controller-${index}`}
-                        onClick={async (ev) => {
-                          addClickClass(
-                            ev.currentTarget || ev.target.parentNode,
-                            "click",
-                          );
-                          // console.log('motcheeeeeeeeeee : ' , {
-                          //   ...motion,
-                          //   isInstance: isInstance,
-                          //   id: isInstance ? instanceId : mainId,
-                          //   // id:instance
-                          // } , methods);
+                  {controllerIcons
+                    .reverse()
+                    .map(({ icon, methods, tooltipTitle }, index) => {
+                      return (
+                        <button
+                          key={index}
+                          id={`motion-controller-${index}`}
+                          onClick={async (ev) => {
+                            addClickClass(
+                              ev.currentTarget || ev.target.parentNode,
+                              "click",
+                            );
+                            // console.log('motcheeeeeeeeeee : ' , {
+                            //   ...motion,
+                            //   isInstance: isInstance,
+                            //   id: isInstance ? instanceId : mainId,
+                            //   // id:instance
+                            // } , methods);
 
-                          runGsapMethod(methods, {
-                            ...motion,
-                            ...(isInstance
-                              ? {
-                                isInstance: isInstance,
-                                id: instanceId,
-                              }
-                              : {}),
-                            // id:instance
-                          });
-                        }}
-                        className="relative cursor-pointer  p-2 rounded-md bg-surface-secondary transition-all hover:bg-brand-primary "
-                      >
-                        {icon}
-                        <Tooltip
-                          anchorSelect={`#motion-controller-${index}`}
-                          place={isInstance ? "top-end" : "bottom-end"}
-                          // position={{x: 0, y: 0}}
-
-                          positionStrategy="fixed"
-                          className=" text-text-primary font-semibold "
+                            runGsapMethod(methods, {
+                              ...motion,
+                              ...(isInstance
+                                ? {
+                                    isInstance: isInstance,
+                                    id: instanceId,
+                                  }
+                                : {}),
+                              // id:instance
+                            });
+                          }}
+                          className="relative cursor-pointer  p-2 rounded-md bg-surface-secondary transition-all hover:bg-brand-primary "
                         >
-                          {tooltipTitle}
-                        </Tooltip>
-                      </button>
-                    );
-                  })}
-              </ScrollableToolbar>
-              <section className="relative flex gap-2 p-3 justify-between bg-surface-tertiary w-full rounded-md">
-                {/* <FitTitle className="absolute top-[-50%]  left-0">{isInstance ? 'Instance' : 'Main'}</FitTitle> */}
-                <FitTitle className="custom-font-size flex items-center  text-text-primary ">
-                  {isInstance ? "Main ID :" : ""} {motion.id}
-                </FitTitle>
-                <OptionsButton>
-                  <section className="flex flex-col items-center gap-5">
-                    <button
-                      id="mt-copy"
-                      onClick={async (ev) => {
-                        addClickClass(ev.currentTarget, "click");
-                        await navigator.clipboard.writeText(motion.id);
-                        toast.success(
-                          <ToastMsgInfo
-                            msg={`Motion Id Copied Successfully`}
-                          />,
-                        );
-                      }}
-                    >
-                      {Icons.copy({ fill: "white", height: 18 })}
-                    </button>
-                    <Tooltip
-                      anchorSelect="#mt-copy"
-                      opacity={1}
-                      place="left-end"
-                    >
-                      Copy
-                    </Tooltip>
+                          {icon}
+                          <Tooltip
+                            anchorSelect={`#motion-controller-${index}`}
+                            place={isInstance ? "top-end" : "bottom-end"}
+                            // position={{x: 0, y: 0}}
 
-                    <button
-                      id="mt-delete-motion"
-                      onClick={async (ev) => {
-                        addClickClass(ev.currentTarget, "click");
-                        await deleteMotion(motion.id);
-                        // editor
-                        //   .getSelected()
-                        //   .removeAttributes([motionId, motionInstanceId]);
-                        // setMotion(cloneDeep(motionType));
-                      }}
-                    >
-                      {Icons.trash("white", undefined, undefined, 18)}
-                    </button>
-                    <Tooltip
-                      anchorSelect="#mt-delete-motion"
-                      opacity={1}
-                      place="left-end"
-                    >
-                      Delete All Motion
-                    </Tooltip>
+                            positionStrategy="fixed"
+                            className=" text-text-primary font-semibold "
+                          >
+                            {tooltipTitle}
+                          </Tooltip>
+                        </button>
+                      );
+                    })}
+                </ScrollableToolbar>
 
-                    <button
-                      id="mt-upload-motion"
-                      onClick={async (ev) => {
-                        addClickClass(ev.currentTarget, "click");
-                        motionUploader.current.click();
-                      }}
-                    >
-                      {Icons.upload({
-                        height: 18,
-                        width: 18,
-                        strokeColor: "white",
-                        strokeWidth: 2,
-                      })}
-                    </button>
-                    <Tooltip
-                      anchorSelect="#mt-upload-motion"
-                      opacity={1}
-                      place="left-end"
-                    >
-                      Upload Motion
-                    </Tooltip>
-                    <button
-                      id="mt-download-motion"
-                      onClick={async (ev) => {
-                        downloadMotion(motion.id);
-                      }}
-                    >
-                      {Icons.export("white", 2, 18, 18)}
-                    </button>
-                    <Tooltip
-                      anchorSelect="#mt-download-motion"
-                      opacity={1}
-                      place="left-end"
-                    >
-                      Download Motion
-                    </Tooltip>
-                  </section>
-                </OptionsButton>
-              </section>
-
-              {isInstance && (
-                <section className="relative  flex gap-2 p-3 justify-between bg-surface-tertiary w-full rounded-lg">
+                <section className="relative shrink-0 flex gap-2 p-3 justify-between items-center bg-surface-tertiary w-full rounded-md">
                   {/* <FitTitle className="absolute top-[-50%]  left-0">{isInstance ? 'Instance' : 'Main'}</FitTitle> */}
-                  <FitTitle className="custom-font-size flex items-center  text-text-primary flex-shrink ">
-                    Instance ID : {instanceId}
+                  <FitTitle className="custom-font-size flex items-center  text-text-primary ">
+                    {isInstance ? "Main ID :" : ""} {motion.id}
                   </FitTitle>
-                  <OptionsButton>
+
+                  <OptionsButton positionStrategy="absolute" onClick={()=>document.body.click()}>
                     <section className="flex flex-col items-center gap-5">
                       <button
                         id="mt-copy"
                         onClick={async (ev) => {
-                          await copyInstance();
+                          addClickClass(ev.currentTarget, "click");
+                          await navigator.clipboard.writeText(motion.id);
+                          toast.success(
+                            <ToastMsgInfo
+                              msg={`Motion Id Copied Successfully`}
+                            />,
+                          );
                         }}
                       >
                         {Icons.copy({ fill: "white", height: 18 })}
@@ -2046,14 +1974,21 @@ export const Motion = () => {
                         anchorSelect="#mt-copy"
                         opacity={1}
                         place="left-end"
+                        className="font-medium"
                       >
-                        Copy Instance ID
+                        Copy
                       </Tooltip>
 
                       <button
+                        disabled={isDisabled}
                         id="mt-delete-motion"
                         onClick={async (ev) => {
-                          await removeInstance();
+                          addClickClass(ev.currentTarget, "click");
+                          await deleteMotion(motion.id);
+                          // editor
+                          //   .getSelected()
+                          //   .removeAttributes([motionId, motionInstanceId]);
+                          // setMotion(cloneDeep(motionType));
                         }}
                       >
                         {Icons.trash("white", undefined, undefined, 18)}
@@ -2062,297 +1997,373 @@ export const Motion = () => {
                         anchorSelect="#mt-delete-motion"
                         opacity={1}
                         place="left-end"
+                        className="font-medium"
                       >
-                        Delete Instance
+                        Delete All Motion
+                      </Tooltip>
+
+                      <button
+                        id="mt-upload-motion"
+                        onClick={async (ev) => {
+                          addClickClass(ev.currentTarget, "click");
+                          motionUploader.current.click();
+                        }}
+                      >
+                        {Icons.upload({
+                          height: 18,
+                          width: 18,
+                          strokeColor: "white",
+                          strokeWidth: 2,
+                        })}
+                      </button>
+                      <Tooltip
+                        anchorSelect="#mt-upload-motion"
+                        opacity={1}
+                        place="left-end"
+                        className="font-medium"
+                      >
+                        Upload Motion
+                      </Tooltip>
+
+                      <button
+                        disabled={isDisabled}
+                        id="mt-download-motion"
+                        onClick={async (ev) => {
+                          downloadMotion(motion.id);
+                        }}
+                      >
+                        {Icons.export("white", 2, 18, 18)}
+                      </button>
+                      <Tooltip
+                        anchorSelect="#mt-download-motion"
+                        opacity={1}
+                        place="left-end"
+                        className="font-medium"
+                      >
+                        Download Motion
                       </Tooltip>
                     </section>
                   </OptionsButton>
                 </section>
-              )}
-              {/* <SwitcherSection
-            title="Use Globally"
-            defaultValue={isGlobally}
-            onActive={() => setIsGlobally(true)}
-            onUnActive={() => {
-              setIsGlobally(false);
-            }}
-          /> */}
 
-              <SwitcherSection
-                title="SpliteText"
-                defaultValue={motion.isSplitText}
-                onActive={() =>
-                  setTransition(() =>
-                    setMotion({ ...motion, isSplitText: true }),
-                  )
-                }
-                onUnActive={() => {
-                  runGsapMethod(["revert", "kill"], {
-                    ...motion,
-                    ...(isInstance
-                      ? {
-                        isInstance: isInstance,
-                        id: instanceId,
-                      }
-                      : {}),
-                    // id:instance
-                  });
-                  setTransition(() =>
-                    setMotion({
-                      ...motion,
-                      isSplitText: false,
-                      splitText: null,
-                    }),
-                  );
-                }}
-              />
-              <SwitcherSection title="Loop" defaultValue={Boolean(motion?.isLoop)} onActive={onLoop} onUnActive={onUnLoop} />
-              {motion.isSplitText && (
-                <>
-                  <FitTitle>SplitText selector</FitTitle>
-                  <Input
-                    value={motion.splitTextSelector || ""}
-                    placeholder="SplitText selector"
-                    className="bg-surface-secondary border-[#1e293b!important] w-full"
-                    onInput={(ev) => {
-                      setMotion({
-                        ...motion,
-                        splitTextSelector: ev.target.value,
-                      });
-                    }}
-                  />
-                  <SplitText motion={motion} setMotion={setMotion} />
-                </>
-              )}
-
-              <SwitcherSection
-                title="Timeline"
-                defaultValue={motion.isTimeLine}
-                onActive={() =>
-                  setTransition(() =>
-                    setMotion({ ...motion, isTimeLine: true }),
-                  )
-                }
-                onUnActive={() => {
-                  runGsapMethod(["revert", "kill"], {
-                    ...motion,
-                    ...(isInstance
-                      ? {
-                        isInstance: isInstance,
-                        id: instanceId,
-                      }
-                      : {}),
-                    // id:instance
-                  });
-                  setTransition(() =>
-                    setMotion({ ...motion, isTimeLine: false, timeline: null }),
-                  );
-                }}
-              />
-
-              {motion.isTimeLine && (
-                <Timeline motion={motion} setMotion={setMotion} />
-              )}
-
-              <MiniTitle className={"sticky top-0"}>Animations</MiniTitle>
-              {motion?.animations?.map?.((animation, index) => {
-                return (
-                  <Adder
-                    key={index}
-                    className={`flex flex-col gap-3 p-2 bg-surface-main rounded-lg minion ${motion.animations.length > 1 && "mb-[30px]"
-                      }`}
-                    addClassName="bg-surface-tertiary"
-                    delClassName="bg-surface-tertiary"
-                    onAddClick={() => {
-                      addAnimation();
-                    }}
-                    onDeleteClick={() => {
-                      removeAnimation(index);
-                    }}
-                  >
-                    <FromTo
-                      motion={motion}
-                      setMotion={setMotion}
-                      animation={animation}
-                      animationIndex={index}
-                    />
-                  </Adder>
-                );
-              })}
-            </>
-          ) : (
-            <section className=" flex flex-col gap-2 items-center justify-center p-2 bg-surface-tertiary rounded-lg minion">
-              <section className="container bg-surface-secondary flex flex-col justify-center p-2 items-center rounded-md gap-2 font-semibold">
-                <FitTitle
-                  style={{
-                    willChange: "transform, opacity",
-                    transform: "translateZ(0)",
-                  }}
-                  className="animate-bounce text-text-primary font-semibold text-center capitalize"
-                >
-                  No animations yet
-                </FitTitle>
-
-                <figure>
-                  <img src={noData} className="max-h-[150px]" />
-                </figure>
-
-                <p className="text-slate-400 text-sm text-center">
-                  Click the add button to add an animation
-                </p>
-                <Button
-                  onClick={() => {
-                    addAnimation();
-                  }}
-                >
-                  Add Animation
-                  {Icons.plus("white")}
-                </Button>
-                {/* <h1 className="text-slate-400 text-sm text-center">OR</h1> */}
-                <p className="text-slate-400 text-sm text-center">
-                  Or Select One
-                </p>
-                <section className="flex justify-between gap-2   rounded-md">
-                  <Select
-                    className="p-[unset] bg-[var(--color-surface-tertiary)!important]"
-                    containerClassName="bg-surface-tertiary"
-                    inputClassName="bg-surface-tertiary"
-                    placeholder="Select Animation"
-                    keywords={motionKeys}
-                    value={selectedElMotionId}
-                    onAll={(value) => {
-                      // selectNewMotion(value);
-                      setSelectedElMotionId(value);
-                    }}
-                  />
-                  {/* <SmallButton id="mt-options-btn" className="bg-surface-secondary">
-              {Icons.options({ fill: "white", width: 20, height: 16.5 })}
-            </SmallButton>
-            <Tooltip
-              className="w-fit p-[unset]"
-              style={{
-                padding: "10px 5px",
-              }}
-              anchorSelect="#mt-options-btn"
-              place="bottom-end"
-              clickable
-              opacity={1}
-              isOpen={showTooltip}
-              setIsOpen={setShowTooltip}
-              openOnClick
-            >
-              <section className="flex flex-col gap-3 items-center">
-                <button
-                  id="mt-clone-btn"
-                  onClick={(ev) => {
-                    addClickClass(ev.currentTarget, "click");
-                    cloneMotion(selectedElMotionId);
-                  }}
-                >
-                  {Icons.paste({ fill: "white", height: 18, strokWidth: 0.9 })}{" "}
-                </button>
-                <Tooltip
-                  anchorSelect="#mt-clone-btn"
-                  place="left-end"
-                  opacity={1}
-                >
-                  Clone
-                </Tooltip>
-                <button
-                  id="mt-instance-btn"
-                  onClick={(ev) => {
-                    createInstance(selectedElMotionId);
-                  }}
-                >
-                  {Icons.link({ fill: "white", strokWidth: 2, height: 19 })}{" "}
-                </button>
-                <Tooltip
-                  anchorSelect="#mt-instance-btn"
-                  place="left-end"
-                  opacity={1}
-                >
-                  Create Instance
-                </Tooltip>
-              </section>
-            </Tooltip> */}
-
-                  <div className="flex-shrink-1">
-                    <OptionsButton>
-                      <section className="flex flex-col gap-3 items-center">
+                {isInstance && (
+                  <section className="relative  flex gap-2 p-3 justify-between bg-surface-tertiary w-full rounded-lg">
+                    {/* <FitTitle className="absolute top-[-50%]  left-0">{isInstance ? 'Instance' : 'Main'}</FitTitle> */}
+                    <FitTitle className="custom-font-size flex items-center  text-text-primary flex-shrink ">
+                      Instance ID : {instanceId}
+                    </FitTitle>
+                    <OptionsButton onClick={()=>document.body.click()}>
+                      <section className="flex flex-col items-center gap-5">
                         <button
-                          id="mt-clone-btn"
-                          onClick={(ev) => {
-                            addClickClass(ev.currentTarget, "click");
-                            cloneMotion(selectedElMotionId);
+                          id="mt-copy"
+                          onClick={async (ev) => {
+                            await copyInstance();
                           }}
                         >
-                          {Icons.paste({
-                            fill: "white",
-                            height: 18,
-                            strokWidth: 0.9,
-                          })}{" "}
+                          {Icons.copy({ fill: "white", height: 18 })}
                         </button>
                         <Tooltip
-                          anchorSelect="#mt-clone-btn"
-                          place="left-end"
+                          anchorSelect="#mt-copy"
                           opacity={1}
-                        >
-                          Clone
-                        </Tooltip>
-                        <button
-                          id="mt-instance-btn"
-                          onClick={(ev) => {
-                            createInstance(selectedElMotionId);
-                          }}
-                        >
-                          {Icons.link({
-                            fill: "white",
-                            strokWidth: 2.4,
-                            height: 19,
-                          })}{" "}
-                        </button>
-                        <Tooltip
-                          anchorSelect="#mt-instance-btn"
                           place="left-end"
-                          opacity={1}
+                          className="font-medium"
                         >
-                          Create Instance
+                          Copy Instance ID
                         </Tooltip>
 
                         <button
-                          id="mt-upload-btn"
-                          onClick={(ev) => {
-                            addClickClass(ev.currentTarget, "click");
-                            console.log(
-                              "motionUploader",
-                              motionUploader.current,
-                            );
-
-                            motionUploader.current.click();
+                          disabled={isDisabled}
+                          id="mt-delete-motion"
+                          onClick={async (ev) => {
+                            await removeInstance();
                           }}
                         >
-                          {Icons.upload({
-                            strokeColor: "white",
-                            strokWidth: 2.4,
-                            width: 18,
-                            height: 18,
-                          })}{" "}
+                          {Icons.trash("white", undefined, undefined, 18)}
                         </button>
-
                         <Tooltip
-                          anchorSelect="#mt-upload-btn"
-                          place="left-end"
+                          anchorSelect="#mt-delete-motion"
                           opacity={1}
+                          place="left-end"
+                          className="font-medium"
                         >
-                          Upload Motion
+                          Delete Instance
                         </Tooltip>
                       </section>
                     </OptionsButton>
-                  </div>
+                  </section>
+                )}
+
+                <SwitcherSection
+                  title="SpliteText"
+                  defaultValue={motion.isSplitText}
+                  onActive={() =>
+                    setTransition(() =>
+                      setMotion({ ...motion, isSplitText: true }),
+                    )
+                  }
+                  onUnActive={() => {
+                    runGsapMethod(["revert", "kill"], {
+                      ...motion,
+                      ...(isInstance
+                        ? {
+                            isInstance: isInstance,
+                            id: instanceId,
+                          }
+                        : {}),
+                      // id:instance
+                    });
+                    setTransition(() =>
+                      setMotion({
+                        ...motion,
+                        isSplitText: false,
+                        splitText: null,
+                      }),
+                    );
+                  }}
+                />
+                <SwitcherSection
+                  title="Loop"
+                  defaultValue={Boolean(motion?.isLoop)}
+                  onActive={onLoop}
+                  onUnActive={onUnLoop}
+                />
+                {motion.isSplitText && (
+                  <>
+                    <FitTitle>SplitText selector</FitTitle>
+                    <Input
+                      value={motion.splitTextSelector || ""}
+                      placeholder="SplitText selector"
+                      className="bg-surface-secondary border-[#1e293b!important] w-full"
+                      onInput={(ev) => {
+                        setMotion({
+                          ...motion,
+                          splitTextSelector: ev.target.value,
+                        });
+                      }}
+                    />
+                    <SplitText motion={motion} setMotion={setMotion} />
+                  </>
+                )}
+
+                <SwitcherSection
+                  title="Timeline"
+                  defaultValue={motion.isTimeLine}
+                  onActive={() =>
+                    setTransition(() =>
+                      setMotion({ ...motion, isTimeLine: true }),
+                    )
+                  }
+                  onUnActive={() => {
+                    runGsapMethod(["revert", "kill"], {
+                      ...motion,
+                      ...(isInstance
+                        ? {
+                            isInstance: isInstance,
+                            id: instanceId,
+                          }
+                        : {}),
+                      // id:instance
+                    });
+                    setTransition(() =>
+                      setMotion({
+                        ...motion,
+                        isTimeLine: false,
+                        timeline: null,
+                      }),
+                    );
+                  }}
+                />
+
+                {motion.isTimeLine && (
+                  <Timeline motion={motion} setMotion={setMotion} />
+                )}
+
+                <MiniTitle className={"sticky top-0"}>Animations</MiniTitle>
+                {motion?.animations?.map?.((animation, index) => {
+                  return (
+                    <Adder
+                      key={index}
+                      className={`flex flex-col gap-3 p-2 bg-surface-main rounded-lg minion ${
+                        motion.animations.length > 1 && "mb-[30px]"
+                      }`}
+                      addClassName="bg-surface-tertiary"
+                      delClassName="bg-surface-tertiary"
+                      onAddClick={() => {
+                        addAnimation();
+                      }}
+                      onDeleteClick={() => {
+                        removeAnimation(index);
+                      }}
+                    >
+                      <FromTo
+                        motion={motion}
+                        setMotion={setMotion}
+                        animation={animation}
+                        animationIndex={index}
+                      />
+                    </Adder>
+                  );
+                })}
+              </>
+            )}
+          </ShowIf>
+
+          <ShowIf condition={!motion?.animations?.length && !loading}>
+            {() => (
+              <section className=" flex flex-col gap-2 items-center justify-center p-2 bg-surface-tertiary rounded-lg minion">
+                <section className="container bg-surface-secondary flex flex-col justify-center p-2 items-center rounded-md gap-2 font-semibold">
+                  <FitTitle
+                    style={{
+                      willChange: "transform, opacity",
+                      transform: "translateZ(0)",
+                    }}
+                    className="animate-bounce text-text-primary font-semibold text-center capitalize"
+                  >
+                    No animations yet
+                  </FitTitle>
+
+                  <figure>
+                    <img src={noData} className="max-h-[150px]" />
+                  </figure>
+
+                  <p className="text-slate-400 text-sm text-center">
+                    Click the add button to add an animation
+                  </p>
+                  <Button
+                    disabled={isDisabled}
+                    onClick={() => {
+                      addAnimation();
+                    }}
+                  >
+                    Add Animation
+                    {Icons.plus("white")}
+                  </Button>
+                  {/* <h1 className="text-slate-400 text-sm text-center">OR</h1> */}
+                  <p className="text-slate-400 text-sm text-center">
+                    Or Select One
+                  </p>
+                  <section className="flex justify-between gap-2   rounded-md">
+                    <Select
+                      className="p-[unset] bg-[var(--color-surface-tertiary)!important]"
+                      containerClassName="bg-surface-tertiary"
+                      inputClassName="bg-surface-tertiary"
+                      placeholder="Select Animation"
+                      keywords={motionKeys}
+                      value={selectedElMotionId}
+                      onAll={(value) => {
+                        // selectNewMotion(value);
+                        setSelectedElMotionId(value);
+                      }}
+                    />
+
+                    <div className="flex-shrink-1">
+                      <OptionsButton>
+                        <section className="flex flex-col gap-3 items-center">
+                          <button
+                            disabled={isDisabled}
+                            id="mt-clone-btn"
+                            onClick={(ev) => {
+                              addClickClass(ev.currentTarget, "click");
+                              cloneMotion(selectedElMotionId);
+                            }}
+                          >
+                            {Icons.paste({
+                              fill: "white",
+                              height: 18,
+                              strokWidth: 0.9,
+                            })}{" "}
+                          </button>
+                          <Tooltip
+                            anchorSelect="#mt-clone-btn"
+                            place="left-end"
+                            opacity={1}
+                            className="font-medium"
+                          >
+                            Clone
+                          </Tooltip>
+                          <button
+                            disabled={isDisabled}
+                            id="mt-instance-btn"
+                            onClick={(ev) => {
+                              addClickClass(ev.currentTarget, "click");
+                              createInstance(selectedElMotionId);
+                            }}
+                          >
+                            {Icons.link({
+                              fill: "white",
+                              strokWidth: 2.4,
+                              height: 19,
+                            })}{" "}
+                          </button>
+                          <Tooltip
+                            anchorSelect="#mt-instance-btn"
+                            place="left-end"
+                            opacity={1}
+                            className="font-medium"
+                          >
+                            Create Instance
+                          </Tooltip>
+
+                          <button
+                          disabled={isDisabled}
+                            id="mt-as-main"
+                            onClick={(ev) => {
+                              addClickClass(ev.currentTarget, "click");
+                              makeItAsMain(selectedElMotionId);
+                            }}
+                          >
+                            {Icons.replaceMotion({
+                              fill: "white",
+                              strokWidth: 2.4,
+                              height: 16.5,
+                              width: 16.5,
+                            })}{" "}
+                          </button>
+                          <Tooltip
+                            anchorSelect="#mt-as-main"
+                            place="left-end"
+                            opacity={1}
+                            className="font-medium"
+                          >
+                            Make it as main
+                          </Tooltip>
+
+                          <button
+                            id="mt-upload-btn"
+                            onClick={(ev) => {
+                              addClickClass(ev.currentTarget, "click");
+                              // console.log(
+                              //   "motionUploader",
+                              //   motionUploader.current,
+                              // );
+
+                              motionUploader.current.click();
+                            }}
+                          >
+                            {Icons.upload({
+                              strokeColor: "white",
+                              strokWidth: 2.4,
+                              width: 18,
+                              height: 18,
+                            })}{" "}
+                          </button>
+
+                          <Tooltip
+                            anchorSelect="#mt-upload-btn"
+                            place="left-end"
+                            opacity={1}
+                            className="font-medium"
+                          >
+                            Upload Motion
+                          </Tooltip>
+                        </section>
+                      </OptionsButton>
+                    </div>
+                  </section>
                 </section>
               </section>
-            </section>
-          )}
+            )}
+          </ShowIf>
         </section>
       </UndoRedoContainer>
     </Memo>

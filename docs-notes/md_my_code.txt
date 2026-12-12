@@ -1,0 +1,4 @@
+Remove-Item .\infinitely_studio_code -Force -ErrorAction SilentlyContinue
+Remove-Item .\infinitely_studio_code.md -Force -ErrorAction SilentlyContinue
+
+repomix --style markdown -o infinitely_studio_code.md --remove-comments --ignore "**/*.md,*.md"

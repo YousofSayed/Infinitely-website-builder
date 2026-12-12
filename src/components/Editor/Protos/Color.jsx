@@ -16,6 +16,7 @@ import { useRecoilValue } from "recoil";
  */
 export const Color = ({
   cssProp,
+  mcpControlId,
   placeholder,
   hideOpacityField = false,
   disableSetClassMethod = false,
@@ -54,12 +55,13 @@ export const Color = ({
       onEffect(cssProp, value) {
         value.includes(`!important`) && (value = value.replace(`!important` , ''))
         console.log('vvaaaaaaal : ' , value || undefined , cssProp,rgbStringToHex(value) || undefined, typeof value);
+        console.log('vvaaaaaaal new value: ' ,CSS.supports(cssProp , value) ? rgbStringToHex(value) || value : value || "");
         if(typeof value !== "string"){
           setColor("");
           return;
         }
 
-        setColor(CSS.supports(cssProp , value) ? rgbStringToHex(value) || value : "");
+        setColor(CSS.supports(cssProp , value) ? rgbStringToHex(value) || value : value || "");
       },
       debs,
     });
@@ -74,6 +76,7 @@ export const Color = ({
         } rounded-lg`}
       >
         <ColorPicker
+          mcpControlId={mcpControlId}
           color={color}
           setColor={setColor}
           onEffect={(color, setColor) => {

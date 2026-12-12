@@ -20,21 +20,25 @@ import {
 import { getProjectRoot } from "@/helpers/bridge";
 import { uniqueID } from "@/helpers/cocktail";
 import { db } from "@/helpers/db";
+import { deleteProjectRecoveries } from "@/helpers/recovery";
 import { checkDropBoxSignInState } from "@/helpers/dropboxHandlers";
 import {
   callWorkerCommand,
   doInNormalAsync,
   doInWordpressAsync,
+  exportProject,
   getProjectSettings,
   isNormal,
 } from "@/helpers/functions";
 import { infinitelyWorker } from "@/helpers/infinitelyWorker";
+import { syncMcpProject } from "@/helpers/mcpProject";
 import { opfs } from "@/helpers/initOpfs";
 import { refType } from "@/helpers/jsDocs";
 import { projectsImagesObserver } from "@/observers/projectsImagesObserver";
 import { ToastMsgInfo } from "@/components/Editor/Protos/ToastMsgInfo";
 import { Icons } from "@/components/Icons/Icons";
 import { Li } from "@/components/Protos/Li";
+import { RecoveryPanel } from "@/components/Workspace/RecoveryPanel";
 import { useAutoAnimate } from "@formkit/auto-animate/react";
 import { isPlainObject, random, uniqueId } from "lodash";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -43,6 +47,7 @@ import { toast } from "react-toastify";
 import { useRecoilState } from "recoil";
 import { useBusyCallback, useTasksState } from "@/hooks/useBusyCallback";
 import { fetcherWorker } from "@/helpers/defineWorkers";
+import { usePlanLimitDialog } from "@/hooks/usePlanLimitDialog";
 
 // million-ignore
 /**
@@ -61,7 +66,9 @@ export const Project = ({ project }) => {
   const [currentWpPageName, setCurrentWpPageName] = useRecoilState(
     currentWpPageNameState,
   );
+  const [showRecovery, setShowRecovery] = useState(false);
   const urlsRef = useRef([]);
+  const {showPlanLimitDialog} = usePlanLimitDialog();
   // console.log(project.imgSrc);
   useEffect(() => {
     let canceled = false;
@@ -117,6 +124,7 @@ export const Project = ({ project }) => {
         localStorage.setItem(current_page_id, "index");
         setCurrentWpPageName("index");
         navigate("/add-blocks");
+        void syncMcpProject(project);
       }
 
       if (project.app_type === "wordpress") {
@@ -144,6 +152,7 @@ export const Project = ({ project }) => {
               ...(infConfigOption.value || {}),
             });
             setCurrentWpPageName("");
+            void syncMcpProject({ ...project, wp_meta: project.wp_meta });
             navigate("/wordpress/select");
             toast.done(tid);
             toast.success(
@@ -154,10 +163,13 @@ export const Project = ({ project }) => {
             toast.dismiss(tid);
           }
         } catch (error) {
-          toast.error(
-            <ToastMsgInfo msg={"An error occurred while checking config."} />,
-          );
           toast.dismiss(tid);
+          toast.error(
+            <ToastMsgInfo
+              msg={`Failed to check config: ${error?.message || "Unknown error"}`}
+            />,
+            { autoClose: false },
+          );
           console.error("Error checking config:", error);
           throw error; // Re-throw the error to be handled by the caller if needed
         }
@@ -198,6 +210,7 @@ export const Project = ({ project }) => {
         });
 
         await db.projects.delete(project.id);
+        await deleteProjectRecoveries(project.id);
         sessionStorage.removeItem(current_dynamic_template_id);
         localStorage.removeItem(current_page_id);
         localStorage.removeItem(current_project_id);
@@ -233,7 +246,7 @@ export const Project = ({ project }) => {
           src={"/images/blank.jpg"}
           project-image-src={img || "/images/blank.jpg"}
           className={`max-w-full max-h-full select-none ${
-            project.imgSrc ? "h-full " : "h-full  object-cover"
+           img === "/images/blank.jpg"? "h-full object-cover " : "h-full   object-cover object-top"
           }  w-full   max-h-[190px!important] rounded`}
           alt="project image"
           // loading="lazy"
@@ -269,26 +282,44 @@ export const Project = ({ project }) => {
           {Icons.edite({ fill: "white", width: "20" })}
         </Li>
 
+        <Li
+          title="Recovery points"
+          disabled={isDisabled}
+          onClick={() => setShowRecovery(true)}
+        >
+          {Icons.recovery({
+            strokeColor: "white",
+            width: 20,
+            height: 20,
+          })}
+        </Li>
+
         <Li disabled={isDisabled} onClick={async () => await deleteProject()}>
           {Icons.trash("white", undefined, 20)}
         </Li>
 
         <Li
           disabled={isDisabled}
-          onClick={() => {
+          onClick={async() => {
             if (!project.inited) return;
-            infinitelyWorker.postMessage({
-              command: "exportProject",
-              props: {
-                projectSetting: getProjectSettings().projectSettings,
-                projectId: +project.id,
-              },
-            });
+            // infinitelyWorker.postMessage({
+            //   command: "exportProject",
+            //   props: {
+            //     projectSetting: getProjectSettings().projectSettings,
+            //     projectId: +project.id,
+            //   },
+            // });
+            window.projectId = project.id;
+            await exportProject(showPlanLimitDialog , project.id);
           }}
         >
           {Icons.export("white", undefined, 20)}
         </Li>
       </ul>
+
+      {showRecovery && (
+        <RecoveryPanel project={project} onClose={() => setShowRecovery(false)} />
+      )}
     </article>
   );
 };

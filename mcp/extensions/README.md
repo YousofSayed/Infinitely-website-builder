@@ -1,0 +1,1 @@
+MCP extensions live here as reviewed `*.mjs` source files. Use `inf_extension_scaffold` to create one, edit `run()`, then restart the MCP server. See `public/docs/builder/extensions.md` for the exact contract and gates.

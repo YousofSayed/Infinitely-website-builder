@@ -26,6 +26,7 @@ export const Heading = ({ editor }) => {
         droppable: false,
         resizable: true,
         droppable: false,
+        editable: true,
         icon: reactToStringMarkup(Icons.heading({ fill: "white" })),
         // tagName:'h1',
         attributes: {

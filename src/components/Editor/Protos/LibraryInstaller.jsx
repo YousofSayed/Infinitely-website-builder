@@ -103,25 +103,10 @@ export const LibraryInstaller = () => {
               onInput(ev.target.value);
             }}
           />
-          <div className="absolute  inset-y-0 right-3 flex items-center gap-2">
+          <div className="absolute inset-y-0 right-3 flex items-center gap-2">
             {isLoadingCDNLibraries && <Loader width={15} height={15} />}
-            <Icons.search width={18} height={18}/>
-            {/* <svg
-              width={2.5}
-              height={27.5}
-              className=" text-slate-500 shrink-0"
-              xmlns="http://www.w3.org/2000/svg"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="2"
-                d="M21 21l-4.35-4.35m-6.65 1.35a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15z"
-              />
-            </svg> */}
+            <div className="shrink-0 ml-1.5"><Icons.search width={18} height={18}/></div>
+           
           </div>
         </div>
 

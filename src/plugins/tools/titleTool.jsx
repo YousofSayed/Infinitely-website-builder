@@ -19,6 +19,7 @@ export const titleTool = (editor) => {
   return addItemInToolBarForEditor({
     editor,
     label: `<h1 class="font-bold text-lg">${sle.getName()}</h1>`,
+    id: `title-tool`,
     forAll: true,
     cond: true,
     commandName: "",

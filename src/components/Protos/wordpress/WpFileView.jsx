@@ -2,7 +2,7 @@ import {
   wp_delete_media_files_by_slugs,
   wp_get_blob_media_by_slug,
 } from "@/Apps/wordpress/functions";
-import { current_project_id } from "@/constants/shared";
+import { current_project_id, getUploadMimeType } from "@/constants/shared";
 import { assetsWorker, pageBuilderWorker } from "@/helpers/defineWorkers";
 import {
   callWorkerCommand,
@@ -63,10 +63,12 @@ export const WpFileView = ({
   checked,
   onChange,
 }) => {
-  const mediaType =
-    mime.getType(media.source_url) ||
-    media.media_type ||
-    "application/octet-stream";
+  const mediaType = getUploadMimeType(
+    media?.source_url || media?.url || "",
+    media?.mime_type ||
+      media?.media_type ||
+      mime.getType(media?.source_url || ""),
+  );
   const fileNameRef = useRef(refType);
   const { isBusy, runWithBusy } = useBusy();
   const editor = useEditorMaybe();

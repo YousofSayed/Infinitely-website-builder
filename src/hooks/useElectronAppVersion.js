@@ -1,18 +1,19 @@
+import { electronApi } from "@/utils/electronApi";
 import React, { useEffect, useState } from "react";
 
 export const useElectronAppVersion = () => {
   const [version, setVersion] = useState('');
 
-  if (!window.electron) {
+  if (!electronApi) {
     return null;
   }
 
   useEffect(() => {
-    console.log(window.electron.version);
+    console.log(electronApi.version);
     (async () => {
-      setVersion(await window.electron.version());
+      setVersion(await electronApi.version());
     })();
-  }, [window.electron.version]);
+  }, [electronApi.version]);
 
   return version;
 };

@@ -35,7 +35,7 @@ export const FileEditorModal = () => {
 
   const projectId = +localStorage.getItem(current_project_id);
 
-  const saveToDB = async () => {
+  const saveToDB = async (overrideContent) => {
     // const projectData = await getProjectData();
     // /**
     //  * @type {import('@/helpers/types').LibraryConfig[] | undefined}
@@ -76,9 +76,12 @@ export const FileEditorModal = () => {
       await opfs.writeFiles([
         {
           path: defineRoot(fileInfo.path),
-          content: fileData.content,
+          content: overrideContent !== undefined ? overrideContent : fileData.content,
         },
       ]);
+      if (overrideContent !== undefined) {
+        setFileData((current) => ({ ...current, content: overrideContent }));
+      }
       // editor.load();
       reloadRequiredInstance.emit(InfinitelyEvents.editor.require, {state:true});
       toast.success(<ToastMsgInfo msg={"File Saved Successfully 👍"} />);
@@ -127,6 +130,9 @@ export const FileEditorModal = () => {
 
             content: (
               <CodeEditor
+                mcpEditorId={`fileEditor.${fileData?.name || "current"}`}
+                mcpEditorLabel={`File editor ${fileData?.name || ""}`.trim()}
+                mcpEditorSave={(value) => saveToDB(value)}
                 allowExtraLibs={true}
                 // toFormateValue={fileData.content || ""}
                 

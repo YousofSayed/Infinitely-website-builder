@@ -357,15 +357,16 @@ export const loadProject = async (props) => {
       dbJSONData,
     );
 
-    if (isNormal && navigator.onLine) {
-      const allUpdated = await offlineInstaller({
-        projectId: projectDBId,
-      });
+    // if (navigator.onLine) { //isNormal && 
+    //   const allUpdated = await offlineInstaller({
+    //     projectId: projectDBId,
+    //     fromLoadProject: true,
+    //   });
 
-      if (!allUpdated) {
-        throw new Error("Error installing scripts and styles");
-      }
-    }
+    //   if (!allUpdated?.update) {
+    //     throw new Error("Error installing scripts and styles");
+    //   }
+    // }
 
     workerSendToast({
       isNotMessage: true,

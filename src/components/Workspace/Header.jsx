@@ -35,6 +35,10 @@ import { useBusyCallback } from "@/hooks/useBusyCallback";
 import { ShowIf } from "@/components/ShowIf";
 import { NoItemsHere } from "@/components/Protos/NoItemsHere";
 import { InfinitelyEvents } from "@/constants/infinitelyEvents";
+import { usePlanLimitDialog } from "@/hooks/usePlanLimitDialog";
+import { isLimitHited } from "@/helpers/projectPlanLimit";
+import { useMcpDialog } from "@/hooks/useMcpDialog";
+import { electronApi } from "@/utils/electronApi";
 
 export const Header = () => {
   const setShowCrtModal = useSetRecoilState(showCrtModalState);
@@ -42,6 +46,8 @@ export const Header = () => {
   const [dropboxFiles, setDropBoxFiles] = useState(dropBoxFilesMeta);
   const [uiRefresher, setUiRefresher] = useState(uniqueId(`${uniqueID()}-`));
   const inpFile = useRef();
+  const {showPlanLimitDialog} = usePlanLimitDialog();
+  const { showMcpDialog } = useMcpDialog();
 
   useEffect(() => {
     dbxHandler();
@@ -94,6 +100,12 @@ export const Header = () => {
     const file = ev.target.files[0];
     console.log("load File start: ", file);
 
+    // if(await isLimitHited()){
+    //   showPlanLimitDialog();
+    //   ev.target.value = "";
+    //   return;
+    // }
+
     loadProject(file);
 
     ev.target.value = "";
@@ -102,6 +114,10 @@ export const Header = () => {
   const [loadDBXProject, { isLoading: isLoadingDBX }] = useBusyCallback(
     async (ev, fileMeta) => {
       addClickClass(ev.currentTarget, "click");
+      // if(await isLimitHited()){
+      //   showPlanLimitDialog();
+      //   return;
+      // }
       await loadDropBoxProject(fileMeta.path_lower, {
         apps: "Dropbox",
         dropboxFileMeta: fileMeta,
@@ -154,7 +170,7 @@ export const Header = () => {
           >
             <menu
               style={{ width: 300, height: 300 }}
-              className={`overflow-hidden ${dropboxFiles.length && `grid grid-cols-2 grid-rows-[135px] gap-2 !overflow-hidden  overflow-y-auto [scrollbar-gutter:stable] rounded-lg   ${dropboxFiles.length > 4 && `pr-1`}`}`}
+              className={`overflow-hidden ${dropboxFiles.length && `grid grid-cols-2 grid-rows-[135px] gap-2 !overflow-x-hidden  overflow-y-auto  hideScrollBar rounded-lg   `}`}
             >
               <ShowIf
                 condition={
@@ -190,7 +206,7 @@ export const Header = () => {
                 ))}
               </ShowIf>
 
-              <ShowIf condition={isLoadingFiles && !checkDropBoxSignInState() && !dropboxFiles.length}>
+              <ShowIf condition={isLoadingFiles  && !dropboxFiles.length}>
                 <section className="w-full h-full">
                   <Loader />
                 </section>
@@ -198,6 +214,7 @@ export const Header = () => {
 
               <ShowIf
                 condition={
+                  !isLoadingFiles && !dropboxFiles.length &&
                    !checkDropBoxSignInState()
                 }
               >
@@ -210,7 +227,7 @@ export const Header = () => {
 
               <ShowIf
                 condition={
-                  !Boolean(dropboxFiles.length) && checkDropBoxSignInState()
+                 !isLoadingFiles && !Boolean(dropboxFiles.length) && checkDropBoxSignInState()
                 }
               >
                 <NoItemsHere title={`No Files Founded..!`} />
@@ -235,6 +252,12 @@ export const Header = () => {
           >
             {Icons.upload({ strokeColor: "white" })} Load site
           </Button>
+
+          <ShowIf condition={electronApi?.isDesktop}>
+            <Button title="Open MCP server panel" onClick={showMcpDialog}>
+              {Icons.mcp("white")} MCP
+            </Button>
+          </ShowIf>
 
           <OptionsButton key={uiRefresher}>
             <menu>

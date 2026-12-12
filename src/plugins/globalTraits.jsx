@@ -263,6 +263,8 @@ export const globalTraits = (editor) => {
             type: "switch",
             role: "attribute",
             hint: `hide or show element`,
+            attributeOnSwitchTrueValue:'true',
+            attributeOnSwitchFalseValue:'false',
             onSwitch(value) {
               editor.trigger("trait:value");
             },
@@ -298,6 +300,12 @@ export const globalTraits = (editor) => {
                 sle.removeAttributes("v-for");
               }
             },
+            showCallback(trait) {
+              const sle = editor?.getSelected?.();
+              if (!sle) return false;
+
+              return sle.parents().some((parent) => parent.get("type") === "looper");
+            }
           },
 
           {
@@ -343,14 +351,24 @@ export const globalTraits = (editor) => {
             textareaLanguage: "javascript",
             allowCmdsContext: true,
 
-            allowToSetTraitValueToEditor: true,
-            keywords: () => [
-              editor
-                .getSelected()
-                .parents()
-                .find((el) => el.get("type") === "looper")
-                .getTrait("loop-name")?.attributes?.value,
-            ],
+            // allowToSetTraitValueToEditor: true,
+            // keywords: () => {
+            //   console.log(
+            //     "selected looper : ",
+            //     editor
+            //       .getSelected()
+            //       .parents()
+            //       .find((el) => el.get("type") === "looper"),
+            //   );
+
+            //   return [
+            //     editor
+            //       .getSelected()
+            //       .parents()
+            //       .find((el) => el.get("type") === "looper")
+            //       .getTrait("loop-name")?.attributes?.value,
+            //   ];
+            // },
             // value: "",
             showCallback,
             callback({ editor, oldValue, newValue, traits }) {
@@ -491,6 +509,12 @@ export const globalTraits = (editor) => {
             addPropsInputType: "code",
             addPropsCodeLanguage: "javascript",
             role: "handler",
+             showCallback(trait) {
+              const sle = editor?.getSelected?.();
+              if (!sle) return false;
+
+              return sle.parents().some((parent) => parent.get("type") === "looper");
+            },
             // default: "{}",
             mustValue: ({ attributes }) =>
               JSON.stringify(
@@ -552,7 +576,7 @@ export const globalTraits = (editor) => {
     if (isWordpress() && !isWrapper) {
       model.setTraits([
         ...model.getTraits().map((tr) => tr.attributes),
-        
+
         ...inf_for_traits(editor).map((trait) => {
           if (trait.showCallback) {
             return trait;

@@ -17,6 +17,7 @@ return  addItemInToolBarForEditor({
     label: editorIcons.vue({fill:'white'}),
     editor,
     forAll: true,
+    id:`mount-app-tool`,
     cond:Boolean(editor.getSelected().getAttributes()["v-scope"]),
     commandName: `run:pv-mount`,
     async commandCallback(ed) {

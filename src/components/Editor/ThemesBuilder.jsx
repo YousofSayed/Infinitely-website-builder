@@ -463,11 +463,18 @@ const ThemeConfigView = ({
                                   className="flex flex-col gap-2 w-full"
                                 >
                                   <section className="flex w-full gap-2 h-full">
-                                    <section className="flex flex-col gap-2 w-full " 
-                                     onClick={async(e)=>{
-                                      await navigator.clipboard.writeText(name);
-                                      toast.success(<ToastMsgInfo msg={`Key copied successfully`} />)
-                                     }}
+                                    <section
+                                      className="flex flex-col gap-2 w-full "
+                                      onClick={async (e) => {
+                                        await navigator.clipboard.writeText(
+                                          name,
+                                        );
+                                        toast.success(
+                                          <ToastMsgInfo
+                                            msg={`Key copied successfully`}
+                                          />,
+                                        );
+                                      }}
                                     >
                                       <FitTitle>Key</FitTitle>
 
@@ -661,14 +668,18 @@ export const ThemesBuilder = () => {
 
     // Find blueprint to extend from (Root theme, or first available theme)
     let blueprint = null;
-    if (currentThemes.root && (currentThemes.root.root_categories.length > 0 || Object.keys(currentThemes.root.modes).length > 0)) {
+    if (
+      currentThemes.root &&
+      (currentThemes.root.root_categories.length > 0 ||
+        Object.keys(currentThemes.root.modes).length > 0)
+    ) {
       blueprint = currentThemes.root;
     } else if (currentThemes.config.length > 0) {
       blueprint = currentThemes.config[0];
     }
 
     const newTheme = createEmptyTheme(cleanName);
-    
+
     if (blueprint) {
       newTheme.root_categories = cloneDeep(blueprint.root_categories || []);
       if (blueprint.modes) {
@@ -676,7 +687,7 @@ export const ThemesBuilder = () => {
           newTheme.modes[mName] = {
             id: makeId("mode"),
             is_default: false,
-            categories: cloneDeep(mData.categories || [])
+            categories: cloneDeep(mData.categories || []),
           };
         }
       }
@@ -743,8 +754,9 @@ export const ThemesBuilder = () => {
 
       if (theme) {
         // Extend from currently selected mode, or first available mode
-        const blueprintMode = theme.modes[fromMode] || theme.modes[Object.keys(theme.modes)[0]];
-        
+        const blueprintMode =
+          theme.modes[fromMode] || theme.modes[Object.keys(theme.modes)[0]];
+
         theme.modes[cleanModeName] = {
           id: makeId("mode"),
           is_default: false,
@@ -834,7 +846,9 @@ export const ThemesBuilder = () => {
 
     if (isDefault && autoSelectedModeName) {
       toast.info(
-        <ToastMsgInfo msg={`No default mode found. "${autoSelectedModeName}" was automatically set as default mode.`} />
+        <ToastMsgInfo
+          msg={`No default mode found. "${autoSelectedModeName}" was automatically set as default mode.`}
+        />,
       );
     }
   };
@@ -976,7 +990,9 @@ export const ThemesBuilder = () => {
         );
         // Remove from all themes' root_categories
         for (const t of draft.config || []) {
-          t.root_categories = (t.root_categories || []).filter(c => c.id !== categoryId);
+          t.root_categories = (t.root_categories || []).filter(
+            (c) => c.id !== categoryId,
+          );
         }
       } else {
         const theme = (draft.config || []).find(
@@ -986,7 +1002,9 @@ export const ThemesBuilder = () => {
         if (theme && theme.modes) {
           // Remove from all modes in the theme
           for (const m of Object.values(theme.modes)) {
-            m.categories = (m.categories || []).filter(c => c.id !== categoryId);
+            m.categories = (m.categories || []).filter(
+              (c) => c.id !== categoryId,
+            );
           }
         }
       }
@@ -1011,23 +1029,27 @@ export const ThemesBuilder = () => {
 
     updateThemes((draft) => {
       if (targetThemeId === "root") {
-        const rootCat = draft.root.root_categories.find(c => c.id === categoryId);
+        const rootCat = draft.root.root_categories.find(
+          (c) => c.id === categoryId,
+        );
         if (rootCat) rootCat.vars[cleanKey] = value ?? "";
-        
+
         // Add to all themes' root_categories (empty value so they can define it per theme)
         for (const t of draft.config || []) {
-          const cat = t.root_categories.find(c => c.id === categoryId);
-          if (cat) cat.vars[cleanKey] = ""; 
+          const cat = t.root_categories.find((c) => c.id === categoryId);
+          if (cat) cat.vars[cleanKey] = "";
         }
       } else {
-        const theme = (draft.config || []).find(item => item.id === targetThemeId);
+        const theme = (draft.config || []).find(
+          (item) => item.id === targetThemeId,
+        );
         if (theme && theme.modes) {
           // Add to all modes in the theme
           for (const [mName, mData] of Object.entries(theme.modes)) {
-            const cat = mData.categories.find(c => c.id === categoryId);
+            const cat = mData.categories.find((c) => c.id === categoryId);
             if (cat) {
               // Populate value for current mode, leave empty for others
-              cat.vars[cleanKey] = (mName === modeName) ? (value ?? "") : "";
+              cat.vars[cleanKey] = mName === modeName ? (value ?? "") : "";
             }
           }
         }
@@ -1067,18 +1089,22 @@ export const ThemesBuilder = () => {
 
     updateThemes((draft) => {
       if (targetThemeId === "root") {
-        const rootCat = draft.root.root_categories.find(c => c.id === categoryId);
+        const rootCat = draft.root.root_categories.find(
+          (c) => c.id === categoryId,
+        );
         if (rootCat) delete rootCat.vars[key];
-        
+
         for (const t of draft.config || []) {
-          const cat = t.root_categories.find(c => c.id === categoryId);
+          const cat = t.root_categories.find((c) => c.id === categoryId);
           if (cat) delete cat.vars[key];
         }
       } else {
-        const theme = (draft.config || []).find(item => item.id === targetThemeId);
+        const theme = (draft.config || []).find(
+          (item) => item.id === targetThemeId,
+        );
         if (theme && theme.modes) {
           for (const m of Object.values(theme.modes)) {
-            const cat = m.categories.find(c => c.id === categoryId);
+            const cat = m.categories.find((c) => c.id === categoryId);
             if (cat) delete cat.vars[key];
           }
         }
@@ -1126,7 +1152,7 @@ export const ThemesBuilder = () => {
             files: [
               {
                 content: file,
-                path  : defineRoot(path),
+                path: defineRoot(path),
               },
             ],
           });
@@ -1156,7 +1182,7 @@ export const ThemesBuilder = () => {
           const res = await wp_update_option({
             projectId,
             optionName: "inf_config",
-            value: projectData,
+            value: await (await getProjectData()),
             merge: true,
           });
 
@@ -1322,7 +1348,9 @@ export const ThemesBuilder = () => {
                     onSetDefaultMode={setDefaultMode}
                   />
                 ) : (
-                  <p className= "  aspect-square bg-surface-tertiary rounded-lg flex items-center justify-center text-lg font-medium text-slate-400 ">Theme not found</p>
+                  <p className="  aspect-square bg-surface-tertiary rounded-lg flex items-center justify-center text-lg font-medium text-slate-400 ">
+                    Theme not found
+                  </p>
                 )
               }
             </ShowIf>

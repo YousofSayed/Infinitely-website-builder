@@ -804,3 +804,49 @@ export const objectFitValues = [
   "revert-layer",
   "unset"
 ];
+
+export const strokeLinecap = [
+  "butt",
+  "round",
+  "square",
+  "inherit",
+  "initial",
+  "revert",
+  "revert-layer",
+  "unset"
+];
+
+export const strokeLinejoin = [
+  "miter",
+  "round",
+  "bevel",
+  "inherit",
+  "initial",
+  "revert",
+  "revert-layer",
+  "unset"
+];
+
+export const directionValues = [
+  "ltr",
+  "rtl",
+  "inherit",
+  "initial",
+  "revert",
+  "revert-layer",
+  "unset"
+];
+
+export const textFitValues = [
+  "none",
+  "grow",
+  "shrink",
+  "consistent",
+  "per-line",
+  "per-line-all",
+  "inherit",
+  "initial",
+  "revert",
+  "revert-layer",
+  "unset"
+];

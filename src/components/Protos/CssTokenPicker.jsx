@@ -11,6 +11,7 @@ import {
 } from "@/constants/shared";
 import { getParentNode, getProjectData } from "@/helpers/functions";
 import { useLiveQuery } from "dexie-react-hooks";
+import { isArray } from "lodash";
 import React, { useEffect, useState } from "react";
 
 const isSupportedField = (el) => {
@@ -40,32 +41,33 @@ export const CssTokenPicker = () => {
         setIsLoading(false);
         return;
       }
-      const tokens = themes.config
-        .map((theme) => Object.values(theme.modes))
-        .flat()
-        .map((mode) => {
-          return mode.categories;
-        })
-        .concat(themes.root.root_categories || [])
-        .flat()
-        .map((category) => {
-          const vars = category.vars || {};
-          const tokens = Object.entries(vars).map(
-            ([key, value]) => `--${category.name}-${key}`,
-          );
-          return tokens;
-        })
-        .flat();
+      if (isArray(themes?.config)) {
+        const tokens = themes.config
+          .map((theme) => Object.values(theme.modes))
+          .flat()
+          .map((mode) => {
+            return mode.categories;
+          })
+          .concat(themes.root.root_categories || [])
+          .flat()
+          .map((category) => {
+            const vars = category.vars || {};
+            const tokens = Object.entries(vars).map(
+              ([key, value]) =>{
+                key = key.startsWith("--") ? key.replace('--' , '')  : key.startsWith('-') ? key.replace('-' , '') : key
+                return `--${category.name}-${key}`.toLowerCase()
+              }
+            );
+            console.log('vars : ' ,vars);
+            
+            return tokens;
+          })
+          .flat();
 
-      setTokens([...new Set(tokens)]);
-      //   console.log(
-      //     "css vars : ",
-      //     tokens,
-      //     themes.config
-      //       .map((theme) => Object.values(theme.modes))
-      //       .flat()
-      //       .concat(themes.root.root_categories || []),
-      //   );
+        setTokens([...new Set(tokens)]);
+      } else {
+        setTokens([]);
+      }
 
       setIsLoading(false);
     })();

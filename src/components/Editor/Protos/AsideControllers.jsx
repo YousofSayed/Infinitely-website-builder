@@ -58,7 +58,7 @@ export const AsideControllers = () => {
   // }, [sle , cmpRules , editor]);
 
   return (
-    <ScrollableToolbar className="w-full" innerClassName="w-full w-full shrink-0 flex-nowrap flex items-center  bg-surface-tertiary p-1 rounded-lg gap-2 [&_svg]:w-[22px]">
+    <ScrollableToolbar className="w-full shrink-0" innerClassName="w-full  shrink-0 flex-nowrap flex items-center  bg-surface-tertiary p-1 rounded-lg gap-2 [&_svg]:w-[22px]">
       {/* <ul className=""> */}
       {/* {cmp && !isDynamicComponent(cmp) && (
         <Li

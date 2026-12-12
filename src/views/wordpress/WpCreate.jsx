@@ -32,7 +32,11 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { toast, ToastContainer } from "react-toastify";
 import { useRecoilState } from "recoil";
-import { useInsertPostsMutation, useWpGet } from "@/queries/wp.queries";
+import {
+  useInsertPostsMutation,
+  useWpAllPosts,
+  useWpGet,
+} from "@/queries/wp.queries";
 import { ShowIf } from "@/components/ShowIf";
 
 export const CreateWpPost = () => {
@@ -108,7 +112,7 @@ export const CreateWpPost = () => {
       },
       {
         onSuccess(res) {
-          const {post_name} = res?.results?.[0];
+          const { post_name } = res?.results?.[0];
           setPostName(post_name || postName);
           setTemplate({});
           setPostType({});
@@ -150,6 +154,7 @@ export const CreateWpPost = () => {
           <FitTitle>Select post type</FitTitle>
           <section className="w-[300px]">
             <Select
+              data-mcp-control="wpCreate.postType"
               useLoader={isTypesLoading}
               inputClassName="text-center bg-slate-900"
               placeholder="Select post type"
@@ -174,6 +179,7 @@ export const CreateWpPost = () => {
               <FitTitle>Select template</FitTitle>
               <section className="w-[300px]">
                 <Select
+                  data-mcp-control="wpCreate.template"
                   useLoader={isTemplatesLoading}
                   inputClassName="text-center bg-slate-900"
                   placeholder="Select template"
@@ -196,6 +202,7 @@ export const CreateWpPost = () => {
               <FitTitle>Enter new page name</FitTitle>
               <section className="w-[300px]">
                 <Input
+                  data-mcp-control="wpCreate.pageName"
                   autoFocus
                   className="text-center bg-slate-900 w-full border-[5px] border-[#1e293b!important]"
                   placeholder="Enter new page name"
@@ -211,6 +218,7 @@ export const CreateWpPost = () => {
           <ShowIf condition={postName}>
             <section>
               <Button
+                data-mcp-control="wpCreate.createPost"
                 disabled={done}
                 onClick={async () => {
                   await createPage();
@@ -240,9 +248,305 @@ export const CreateWpTemplate = () => {
     currentWpPageNameState,
   );
 
+  const { data: rawTypes, isPending: isTypesLoading } = useWpGet("types");
+  const { data: categories } = useWpGet("categories");
+  const { data: tags } = useWpGet("tags");
+  const { data: taxonomies } = useWpGet("taxonomies");
+  const { data: allPosts, isPending: isLoadingAllPosts } = useWpAllPosts();
+  // Temporary code for chatGpt
+  allPosts?.data?.forEach((post) => {
+    delete post.meta;
+    post.inf_meta && delete post.inf_meta;
+    post.acf && delete post.acf;
+    post.content && delete post.content;
+    post.post_content = "";
+  });
+  // Temporary code for chatGpt
+  console.log("all posts : ", allPosts);
+  console.log("taxonomies : ", taxonomies);
+
+  const types = useMemo(() => {
+    console.log("types : ", rawTypes);
+    if (!rawTypes || !isPlainObject(rawTypes)) return {};
+    const filteredTypes = { ...rawTypes };
+    types_not_allowed.forEach((type) => delete filteredTypes[type]);
+    return filteredTypes;
+  }, [rawTypes]);
+
   // Fetch raw templates directly via TanStack Query
   // const { data: templates, isPending: loading } = useWpGet("inf_template");
-   const templates = WP_DEFAULT_TEMPLATES
+
+
+const templates = useMemo(() => {
+  const generatedTemplates = [];
+
+  const createTemplate = (
+    slug,
+    type,
+    appliesTo,
+    label,
+    description,
+  ) => ({
+    key: slug,
+    label,
+    description,
+    type,
+    slug,
+    appliesTo,
+  });
+
+  const defaultPostTypes = [
+    "post",
+    "page",
+    "attachment",
+  ];
+
+  // =====================================================
+  // HELPERS
+  // =====================================================
+
+  const getItems = (value) => {
+    if (Array.isArray(value)) return value;
+    if (Array.isArray(value?.data)) return value.data;
+    if (Array.isArray(value?.items)) return value.items;
+    if (Array.isArray(value?.terms)) return value.terms;
+
+    return [];
+  };
+
+  const humanize = (value) =>
+    String(value)
+      .replace(/[-_]+/g, " ")
+      .replace(/\b\w/g, (char) => char.toUpperCase());
+
+  const decodeSlug = (slug) => {
+    try {
+      return decodeURIComponent(String(slug));
+    } catch {
+      return String(slug);
+    }
+  };
+
+  const getTermSlug = (term) => {
+    const slug = term?.slug ?? term?.term_slug;
+
+    return slug ? decodeSlug(slug) : null;
+  };
+
+  const getTermName = (term) =>
+    term?.name ?? term?.label ?? getTermSlug(term);
+
+  // =====================================================
+  // POST TYPES
+  // =====================================================
+
+  const postTypeList = Object.entries(types || {}).map(
+    ([slug, info]) => ({
+      slug,
+      ...(typeof info === "object" && info !== null
+        ? info
+        : {}),
+    }),
+  );
+
+  const customPostTypes = postTypeList.filter(
+    ({ slug }) => !defaultPostTypes.includes(slug),
+  );
+
+  // =====================================================
+  // SINGLE TEMPLATES
+  // =====================================================
+
+  customPostTypes.forEach(({ slug, label }) => {
+    const name = label || humanize(slug);
+
+    generatedTemplates.push(
+      createTemplate(
+        `single-${slug}`,
+        "singular",
+        slug,
+        `Single ${name}`,
+        `Design how individual ${name} entries look`,
+      ),
+    );
+  });
+
+  // =====================================================
+  // CUSTOM POST TYPE ARCHIVES
+  // =====================================================
+
+  customPostTypes.forEach(
+    ({ slug, label, has_archive }) => {
+      if (has_archive === false) return;
+
+      const name = label || humanize(slug);
+
+      generatedTemplates.push(
+        createTemplate(
+          `archive-${slug}`,
+          "archive",
+          slug,
+          `${name} Archive`,
+          `Design the page that displays all ${name} entries`,
+        ),
+      );
+    },
+  );
+
+  // =====================================================
+  // CATEGORY TEMPLATES
+  // =====================================================
+
+  getItems(categories).forEach((term) => {
+    const slug = getTermSlug(term);
+    const name = getTermName(term);
+
+    if (!slug) return;
+
+    generatedTemplates.push(
+      createTemplate(
+        `category-${slug}`,
+        "taxonomy",
+        "category",
+        `Category — ${name}`,
+        `Design the archive page for the ${name} category`,
+      ),
+    );
+  });
+
+  // =====================================================
+  // TAG TEMPLATES
+  // =====================================================
+
+  getItems(tags).forEach((term) => {
+    const slug = getTermSlug(term);
+    const name = getTermName(term);
+
+    if (!slug) return;
+
+    generatedTemplates.push(
+      createTemplate(
+        `tag-${slug}`,
+        "taxonomy",
+        "post_tag",
+        `Tag — ${name}`,
+        `Design the archive page for the ${name} tag`,
+      ),
+    );
+  });
+
+  // =====================================================
+  // CUSTOM TAXONOMIES
+  // =====================================================
+
+  const taxonomyList = Array.isArray(taxonomies)
+    ? taxonomies
+    : Object.entries(
+        taxonomies?.data ?? taxonomies ?? {},
+      ).map(([slug, info]) => ({
+        slug,
+        ...(typeof info === "object" && info !== null
+          ? info
+          : {}),
+      }));
+
+  taxonomyList.forEach((taxonomy) => {
+    const slug = taxonomy?.slug ?? taxonomy?.name;
+
+    if (!slug) return;
+
+    if (
+      taxonomy.public === false ||
+      taxonomy.publicly_queryable === false
+    ) {
+      return;
+    }
+
+    // Categories and tags are generated above.
+    if (["category", "post_tag"].includes(slug)) {
+      return;
+    }
+
+    const label =
+      taxonomy?.labels?.singular_name ||
+      taxonomy?.label ||
+      humanize(slug);
+
+    // Generic custom taxonomy template.
+    generatedTemplates.push(
+      createTemplate(
+        `taxonomy-${slug}`,
+        "taxonomy",
+        slug,
+        `${label} Archive`,
+        `Design archive pages for all ${label} terms`,
+      ),
+    );
+
+    // Post-type-specific custom taxonomy templates.
+    const attachedPostTypes =
+      taxonomy.types ??
+      taxonomy.object_type ??
+      taxonomy.post_types ??
+      taxonomy.postTypes ??
+      [];
+
+    const postTypeSlugs = Array.isArray(attachedPostTypes)
+      ? attachedPostTypes
+      : typeof attachedPostTypes === "string"
+        ? [attachedPostTypes]
+        : Object.keys(attachedPostTypes || {});
+
+    postTypeSlugs.forEach((postType) => {
+      if (
+        !postType ||
+        defaultPostTypes.includes(postType) ||
+        !types?.[postType]
+      ) {
+        return;
+      }
+
+      const postTypeLabel =
+        types[postType]?.label ||
+        humanize(postType);
+
+      generatedTemplates.push(
+        createTemplate(
+          `taxonomy-${slug}-${postType}`,
+          "taxonomy",
+          slug,
+          `${label} — ${postTypeLabel}`,
+          `Design ${label} archive pages for ${postTypeLabel}`,
+        ),
+      );
+    });
+  });
+
+  // =====================================================
+  // FINAL TEMPLATE LIST
+  // =====================================================
+
+  const uniqueTemplates = new Map();
+
+  [...WP_DEFAULT_TEMPLATES, ...generatedTemplates].forEach(
+    (template) => {
+      if (!uniqueTemplates.has(template.slug)) {
+        uniqueTemplates.set(template.slug, template);
+      }
+    },
+  );
+
+  return [...uniqueTemplates.values()];
+}, [types, categories, tags, taxonomies]);
+
+
+  // const templates = useMemo(() => {
+  //   return WP_DEFAULT_TEMPLATES.concat(
+  //     Object.keys(types || {}).map((key) => ({ slug: `single-${key}` })),
+  //   ).concat(
+  //     Object.keys(types || {}).map((key) => ({ slug: `archive-${key}` })),
+  //   );
+  // }, [types]);
 
   // Filter out modified templates and merge with local defaults using useMemo
   // const templates = useMemo(() => {
@@ -281,13 +585,13 @@ export const CreateWpTemplate = () => {
             post: {
               post_title: template?.slug || tempVale,
               post_name: template?.slug || tempVale,
-              post_type: 'inf_template',
+              post_type: "inf_template",
               post_content: "",
               post_status: "publish",
             },
             meta: {
               inf_meta: {
-                inf_template_type : template?.slug || tempVale
+                inf_template_type: template?.slug || tempVale,
               },
             },
           },
@@ -300,7 +604,9 @@ export const CreateWpTemplate = () => {
           setTempVale("");
           toast.done(tid);
           toast.success(
-            <ToastMsgInfo msg={`${res.results[0].slug} template created successfully`} />,
+            <ToastMsgInfo
+              msg={`${res.results[0].slug} template created successfully`}
+            />,
           );
           ///save to dexei db next step (ان شاء الله)
         },
@@ -338,14 +644,15 @@ export const CreateWpTemplate = () => {
           <FitTitle>Select template</FitTitle>
           <section className="w-[300px]">
             <Select
+              data-mcp-control="wpCreate.templateName"
               // useLoader={loading}
               inputClassName="text-center bg-slate-900"
               placeholder="Select or type template name"
               keywords={templates.map((temp) => temp.slug)}
               value={template?.slug || tempVale}
-              onKeywordsSeted={(ks, setKs) => {
-                setKs(templates.map((temp) => temp.slug));
-              }}
+              // onKeywordsSeted={(ks, setKs) => {
+              //   setKs(templates.map((temp) => temp.slug));
+              // }}
               onAll={(value) => {
                 setTemplate(templates.find((temp) => temp.slug === value));
                 setTempVale(value);
@@ -358,6 +665,7 @@ export const CreateWpTemplate = () => {
           <ShowIf condition={Boolean(template?.slug || tempVale)}>
             <section>
               <Button
+                data-mcp-control="wpCreate.createTemplate"
                 onClick={async () => {
                   await createTemplate();
                 }}
@@ -419,6 +727,7 @@ export const WpCreate = () => {
       /> */}
       <section className="flex justify-center gap-5 p-2 container mx-auto items-center bg-slate-950 rounded-lg">
         <Button
+          data-mcp-control="wpCreate.workspace"
           className="bg-slate-800 font-bold transition-colors hover:bg-blue-600"
           onClick={() => {
             navigate("/workspace");
@@ -429,6 +738,7 @@ export const WpCreate = () => {
         </Button>
 
         <Button
+          data-mcp-control="wpCreate.select"
           className="bg-slate-800 font-bold transition-colors hover:bg-blue-600"
           onClick={() => {
             navigate("/wordpress/select");
@@ -443,6 +753,7 @@ export const WpCreate = () => {
         {Object.keys(cmps).map((keyCmp, i) => (
           <Button
             key={i}
+            data-mcp-control={`wpCreate.mode.${String(keyCmp).replace(/[^A-Za-z0-9_-]+/g, "_")}`}
             className={`${
               key === keyCmp ? "bg-blue-600" : "bg-slate-800"
             } font-semibold capitalize`}

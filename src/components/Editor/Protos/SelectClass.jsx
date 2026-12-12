@@ -10,12 +10,40 @@ import { Choices } from "@/components/Editor/Protos/Choices";
 import { Select } from "@/components/Editor/Protos/Select";
 import { SmallButton } from "@/components/Editor/Protos/SmallButton";
 import { useEditorMaybe } from "@grapesjs/react";
-import React, {
-  memo,
-  useEffect,
-  useState,
-} from "react";
+import React, { memo, useEffect, useState } from "react";
 import { useRecoilState, useRecoilValue } from "recoil";
+
+// ---------------------------------------------------------------------------
+// Class list cache (module scope)
+//
+// The autocomplete list comes from a HEAVY pipeline: editor.getCss()
+// serializes the entire stylesheet, then the worker parses it plus every
+// libs/css file. Running that on every selection change was the lag users
+// felt when opening this panel. The list does not depend on the selection at
+// all, so it is now cached per project here and refreshed only when the
+// page's CSS can actually have changed (debounced + idle), never on select.
+// A cheap CssComposer rule-count check skips refreshes that cannot change
+// the class list (typing text, moving elements, style VALUE edits).
+//
+// Worker chunks are MERGED into the cache silently and published to React at
+// most a few times a second, with the one final sort when the worker
+// finishes - the old code re-sorted the whole list on EVERY chunk, which is
+// what made the Classes accordion "explode" open on big pages.
+// ---------------------------------------------------------------------------
+const classesCache = {
+  projectId: null,
+  classes: null, // Set<string> | null (null = still loading)
+  lastRuleCount: -1,
+  lastFetchAt: 0,
+};
+
+const snapshotClasses = () => {
+  if (!classesCache.classes) return ["__inf_loading__"];
+  const list = [...classesCache.classes];
+  list.sort();
+  if (!list.length) list.push("__inf_loading__");
+  return list;
+};
 
 export const SelectClass = memo(() => {
   const editor = useEditorMaybe();
@@ -24,9 +52,9 @@ export const SelectClass = memo(() => {
   const selectedEl = useRecoilValue(currentElState);
   const [value, setvalue] = useState("");
   const [classesKeywrods, setClassesKeywords] = useState([]);
-  const [allStyleSheetClasses, setAllStyleSheetClasses] = useState([
-    "__inf_loading__",
-  ]);
+  const [allStyleSheetClasses, setAllStyleSheetClasses] = useState(() =>
+    snapshotClasses(),
+  );
 
   // Reset selector on component selection
   useEffect(() => {
@@ -41,7 +69,7 @@ export const SelectClass = memo(() => {
     if (!editor) return;
     const selected = editor.getSelected();
     if (!selected) return;
-    
+
     const callback = () => setClassesKeywords(getELClasses() || []);
 
     editor.on("command:run:core:undo", callback);
@@ -59,25 +87,130 @@ export const SelectClass = memo(() => {
   useEffect(() => {
     if (!editor) return;
 
+    let publishTimer = 0;
+    // Chunks are merged silently; React is updated at most every 250ms and
+    // once more when the worker announces the end of the stream. This is what
+    // keeps the accordion open smooth on pages with thousands of classes.
+    const publish = (immediate = false) => {
+      clearTimeout(publishTimer);
+      if (immediate) {
+        setAllStyleSheetClasses(snapshotClasses());
+        return;
+      }
+      publishTimer = setTimeout(() => {
+        setAllStyleSheetClasses(snapshotClasses());
+      }, 250);
+    };
+
     const callback = (ev) => {
       const { command, props } = ev.data;
       if (command === "classes-chunks" && props.classes) {
-        infinitelyCallback(() => {
-          setAllStyleSheetClasses((prev) => [
-            ...new Set([...prev, ...props.classes]),
-          ]);
-        }, 10);
+        // Merge into the shared cache (dedup happens once, in one place).
+        const next = classesCache.classes
+          ? new Set([...classesCache.classes, ...props.classes])
+          : new Set(props.classes);
+        next.delete("__inf_loading__");
+        classesCache.classes = next;
+        publish();
       }
+
       if (command === "end-classes-chunks") {
-        infinitelyCallback(() => {
-          // Handled end of chunks
-        }, 10);
+        publish(true);
       }
     };
 
     classesFinderWorker.addEventListener("message", callback);
-    return () => classesFinderWorker.removeEventListener("message", callback);
+    return () => {
+      clearTimeout(publishTimer);
+      classesFinderWorker.removeEventListener("message", callback);
+    };
   }, [editor]);
+
+  // Refresh lifecycle: load once per project, then re-run only when the page
+  // content actually changed (debounced). Selection changes never trigger it.
+  useEffect(() => {
+    if (!editor) return;
+
+    if (classesCache.projectId !== projectId) {
+      classesCache.projectId = projectId;
+      classesCache.classes = null;
+      classesCache.lastRuleCount = -1;
+      classesCache.lastFetchAt = 0;
+      setAllStyleSheetClasses(snapshotClasses());
+    } else if (classesCache.classes) {
+      // Reopening the panel is instant from cache.
+      setAllStyleSheetClasses(snapshotClasses());
+    }
+
+    const fetchClasses = () => {
+      if (!editor || !editor.getSelected) return;
+      // Cheap gate: the class list can only change when the number of
+      // CssComposer rules changes (a new/removed selector). Style VALUE
+      // edits, typing, and moving elements keep the count identical, so the
+      // refresh is skipped entirely.
+      const allRules = editor.CssComposer?.getAll?.() || [];
+      const ruleCount = allRules.length;
+      if (
+        classesCache.classes &&
+        ruleCount === classesCache.lastRuleCount &&
+        Date.now() - classesCache.lastFetchAt < 8000
+      ) {
+        return;
+      }
+      // THE FIX for selection lag: the old pipeline called editor.getCss(),
+      // which SERIALIZES the entire stylesheet (hundreds of ms on real pages)
+      // and froze the main thread right when the user started selecting.
+      // The worker only extracts CLASS NAMES from that string, so we build a
+      // tiny synthetic stylesheet straight from the CssComposer models in a
+      // few milliseconds - same class list, no serialization, no freeze.
+      const classNames = new Set();
+      for (const rule of allRules) {
+        const selectors = rule.getSelectors?.() || [];
+        for (const selector of selectors) {
+          const name = selector.getName?.();
+          if (name && !name.startsWith("gjs")) classNames.add(name);
+        }
+      }
+      const editorCss = [...classNames]
+        .map((name) => `.${name}{}`)
+        .join("\n");
+      classesCache.lastRuleCount = ruleCount;
+      classesCache.lastFetchAt = Date.now();
+      classesFinderWorker.postMessage({
+        command: "getAllStyleSheetClasses",
+        props: {
+          projectId,
+          editorCss,
+          projectSettings: getProjectSettings().projectSettings,
+        },
+      });
+    };
+
+    // Mirror of the original per-selection fetch, but only for real content
+    // changes and coalesced so a burst of edits costs one worker run.
+    let refreshTimer = 0;
+    const scheduleRefresh = () => {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(fetchClasses, 1200);
+    };
+    const refreshEvents = [
+      "component:update",
+      "component:add",
+      "component:remove",
+      "component:update:components",
+      "canvas:frame:load",
+      InfinitelyEvents.storage.loadEnd,
+    ];
+    refreshEvents.forEach((event) => editor.on(event, scheduleRefresh));
+
+    // First load for this project (deferred so selection paints first).
+    scheduleRefresh();
+
+    return () => {
+      clearTimeout(refreshTimer);
+      refreshEvents.forEach((event) => editor.off(event, scheduleRefresh));
+    };
+  }, [editor, projectId]);
 
   const addClass = (classNameKeyword = "") => {
     if (!editor?.getSelected()) return;
@@ -85,15 +218,18 @@ export const SelectClass = memo(() => {
     setClassesKeywords(Array.from(new Set(newArr)));
     editor.getSelected().addClass(newArr);
     setvalue("");
+    editor.refresh({ tools: true });
+    editor.Canvas.refresh({ all: true, spots: true });
+    editor.Canvas.refreshSpots()
   };
 
   const removeClass = (classNameKeyword = "") => {
     const selected = editor?.getSelected();
     if (!selected) return;
-    
+
     selected.removeClass([classNameKeyword]);
     setSelector("");
-    
+
     const infClassName = selected.getAttributes()[inf_class_name];
     if (infClassName == classNameKeyword) {
       selected.removeAttributes([inf_class_name]);
@@ -111,44 +247,34 @@ export const SelectClass = memo(() => {
     );
   };
 
-  const getClassFromInlineWorker = () => {
-    if (!editor) return;
-    classesFinderWorker.postMessage({
-      command: "getAllStyleSheetClasses",
-      props: {
-        projectId,
-        // 🚨 HEAVY OPERATION: editor.getCss serializes the entire CSS tree
-        editorCss: editor.getCss({
-          keepUnusedStyles: true,
-          clearStyles: false,
-          onlyMatched: false,
-          avoidProtected: true,
-        }),
-        projectSettings: getProjectSettings().projectSettings,
-      },
-    });
-  };
-
-  // 🚀 FIXED: Converted from useMemo/useLayoutEffect to useEffect + requestAnimationFrame
-  // This ensures the browser paints the selection highlight BEFORE freezing to serialize CSS
+  // 🚀 FIXED: selection changes only read the element's own classes (cheap,
+  // synchronous). The full stylesheet scan is handled by the cached refresh
+  // lifecycle above, so selecting around the canvas never blocks the UI.
+  //
+  // The state is only written when the class list CONTENT actually changed.
+  // getELClasses() always returns a fresh array, so writing it unconditionally
+  // produced a new reference on EVERY selection - which re-rendered this
+  // component and fed <Choices> a new keywords prop, whose effects then
+  // re-ran getCachedComponentRules() (a full editor.getCss() + CSS parse)
+  // synchronously on the selection path. That was the real selection lag
+  // while this panel was open.
   useEffect(() => {
     if (!editor) return;
 
     // Fast synchronous UI update
     if (!selectedEl?.currentEl) {
-      setClassesKeywords([]);
+      setClassesKeywords((prev) => (prev.length ? [] : prev));
       setSelector("");
       return;
     }
-    
-    setClassesKeywords(getELClasses() || []);
 
-    // 🚀 DEFER HEAVY CSS SERIALIZATION TO NEXT FRAME
-    const rafId = requestAnimationFrame(() => {
-      getClassFromInlineWorker();
-    });
-
-    return () => cancelAnimationFrame(rafId);
+    const nextClasses = getELClasses() || [];
+    setClassesKeywords((prev) =>
+      prev.length === nextClasses.length &&
+      prev.every((cls, i) => cls === nextClasses[i])
+        ? prev
+        : nextClasses,
+    );
   }, [selectedEl, editor]);
 
   return (
@@ -181,6 +307,8 @@ export const SelectClass = memo(() => {
             onCloseClick={(ev, keyword) => {
               removeClass(keyword);
               editor.trigger(InfinitelyEvents.ruleTitle.update, keyword);
+              editor.refresh({ tools: true });
+              editor.Canvas.refresh({ all: true, spots: true });
             }}
             enableSelecting={true}
           />
@@ -415,7 +543,7 @@ export const SelectClass = memo(() => {
 
 //       if (command === "classes-chunks" && props.classes) {
 //         console.log('classes chunks: ' , props.classes);
-        
+
 //         infinitelyCallback(() => {
 //           newClasses = props.classes;
 //           setAllStyleSheetClasses((prev) => [

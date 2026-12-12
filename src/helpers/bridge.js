@@ -8,12 +8,15 @@ import {
   wp_upload_multiple_files,
 } from "@/Apps/wordpress/functions";
 import { tmp } from "@/constants/RestAPIEndpoints";
+import { commentRgx } from "@/constants/rgxs";
 import {
   buildScripts,
   buildWpHeaderScripts,
   buildWpScripts,
   buildWpStyles,
   DEV_PREVIEW_SCRIPT_DEFINITIONS,
+  DEV_PREVIEW_SCRIPT_DEFINITIONS_BEFORE_HEADER_FOR_ALL,
+  getExternalWpScriptConfigs,
   interactionId,
   interactionInstanceId,
   mainMotionId,
@@ -23,6 +26,8 @@ import {
   motionId,
   motionInstanceId,
   preivewScripts,
+  SCRIPT_DEFINITIONS_FOR_BUILD_AND_PREVIEW,
+  SPLINE_VIEWER_CDN_URL,
 } from "@/constants/shared";
 import { db } from "@/helpers/db";
 import { buildProject } from "@/helpers/exportProject";
@@ -40,6 +45,10 @@ import {
 } from "lodash";
 import parseObjectLiteral from "object-literal-parse";
 import serializeJavascript from "serialize-javascript";
+import { parse as parseJsObjecFromAcorn } from "acorn";
+import { parseDocument } from "htmlparser2";
+import render from "dom-serializer";
+import { decode, encode } from "he";
 
 export const html = String.raw;
 export const css = String.raw;
@@ -59,6 +68,77 @@ export function doDocument(content = "") {
     </html>
   `;
 }
+
+export const escapeHtmlAttribute = (value = "") =>
+  String(value).replace(
+    /&(?!(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);)|["<>]/gi,
+    (char) => {
+      const entities = {
+        "&": "&amp;",
+        '"': "&quot;",
+        "<": "&lt;",
+        ">": "&gt;",
+      };
+
+      return entities[char];
+    },
+  );
+
+  export const decodeHtmlEntities = (value = "") => {
+  const textarea = document.createElement("textarea");
+
+  let result = String(value);
+
+  // Decode repeatedly until all nested HTML entities are resolved.
+  for (let i = 0; i < 10; i++) {
+    textarea.innerHTML = result;
+
+    const decoded = textarea.value;
+
+    if (decoded === result) break;
+
+    result = decoded;
+  }
+
+  return result;
+};
+
+export const decodeObjectHtmlEntities = (object) => {
+  if (typeof object === "string") {
+    return decodeHtmlEntities(object);
+  }
+
+  if (Array.isArray(object)) {
+    return object.map(decodeObjectHtmlEntities);
+  }
+
+  if (object && typeof object === "object") {
+    return Object.fromEntries(
+      Object.entries(object).map(([key, value]) => [
+        key,
+        decodeObjectHtmlEntities(value),
+      ]),
+    );
+  }
+
+  return object;
+};
+
+export const decodeHtmlAttribute = (value = "") =>
+  String(value).replace(
+    /&(?:amp|quot|lt|gt);/g,
+    (entity) =>
+      ({
+        "&amp;": "&",
+        "&quot;": '"',
+        "&lt;": "<",
+        "&gt;": ">",
+      })[entity],
+  );
+
+export const clearCommnets = (string = "") => {
+  return string.replaceAll(commentRgx, "").trim();
+};
 
 /**
  *
@@ -92,6 +172,13 @@ export function getAlpineContext(editor, cmp) {
   const parents = cmp.parents();
   const parentsAttributes = parents.map((parent) => parent.getAttributes());
   const allAttributes = [cmpAttributes, ...parentsAttributes];
+  // .map((attrs) => {
+  //   Object.entries(attrs).forEach(([key, value]) => {
+  //     attrs[key] = clearCommnets(value);
+  //   });
+
+  //   return attrs;
+  // });
   let context = ``;
 
   //extract x-data scope :
@@ -125,6 +212,7 @@ export function getAlpineContext(editor, cmp) {
         : "";
     forWillContenx.push(context.trim());
   }
+
   forWillContenx = [...new Set(forWillContenx.reverse())].reverse().join("\n");
 
   //extract v-ref scope :
@@ -168,7 +256,7 @@ export function getDirectiveContext(
       .map(([key, value]) => {
         const oldValue = value || "";
         const newValue = {
-          value,
+          value: decodeHtmlAttribute(oldValue),
           suffixes: key
             ?.match?.(/\:\w+/gi)
             ?.map?.((modifire) => modifire.replace(":", "")),
@@ -242,45 +330,95 @@ export function objectToString(obj, indentLevel = 0) {
   if (typeof obj === "string") return `"${obj}"`;
   return String(obj); // Numbers, booleans, etc.
 }
+
+
 export function parseForDirective(xForDirective = "") {
-  if (!xForDirective || typeof xForDirective !== "string") return null;
-
-  // Normalize whitespace
-  const clean = xForDirective;
-  // .trim().replace(/\s+/g, " ");
-
-  // --- CASE 1: (item, index) in source ---
-  let match = clean.match(/^\(\s*(\w+)\s*,\s*(\w+)\s*\)\s+in\s+(.+)?$/);
-  if (match) {
-    return {
-      varName: match[1],
-      index: match[2],
-      array: (match[3] || "").trim(),
-    };
+  if (typeof xForDirective !== "string" || !xForDirective.trim()) {
+    return null;
   }
 
-  // --- CASE 2: (item) in source ---
-  match = clean.match(/^\(\s*(\w+)\s*\)\s+in\s+(.+)?$/);
-  if (match) {
-    return {
-      varName: match[1],
-      index: null,
-      array: (match[2] || "").trim(),
-    };
+  const clean = xForDirective.trim();
+
+  function findInOperator(str) {
+    let depth = 0;
+    let quote = null;
+    let escaped = false;
+
+    for (let i = 0; i < str.length; i++) {
+      const char = str[i];
+
+      if (quote) {
+        if (escaped) {
+          escaped = false;
+        } else if (char === "\\") {
+          escaped = true;
+        } else if (char === quote) {
+          quote = null;
+        }
+        continue;
+      }
+
+      if (char === "'" || char === '"' || char === "`") {
+        quote = char;
+        continue;
+      }
+
+      if ("([{".includes(char)) {
+        depth++;
+        continue;
+      }
+
+      if (")]}".includes(char)) {
+        depth--;
+        continue;
+      }
+
+      if (
+        depth === 0 &&
+        str.slice(i, i + 2) === "in" &&
+        (i === 0 || /\s/.test(str[i - 1])) &&
+        (i + 2 === str.length || /\s/.test(str[i + 2]))
+      ) {
+        return i;
+      }
+    }
+
+    return -1;
   }
 
-  // --- CASE 3: item in source ---
-  match = clean.match(/^(\w+)\s+in\s+(.+)?$/);
-  if (match) {
-    return {
-      varName: match[1],
-      index: null,
-      array: (match[2] || "").trim(),
-    };
+  const inIndex = findInOperator(clean);
+
+  if (inIndex === -1) return null;
+
+  const variables = clean.slice(0, inIndex).trim();
+  const source = clean.slice(inIndex + 2).trim();
+
+  let varName = null;
+  let index = null;
+
+  if (variables.startsWith("(") && variables.endsWith(")")) {
+    const parts = variables.slice(1, -1).split(",");
+
+    varName = parts[0]?.trim() ?? "";
+    index = parts.length > 1 ? parts[1].trim() || null : null;
+  } else {
+    varName = variables || null;
   }
 
-  return null;
+  if (!variables.startsWith("(") && !varName) {
+    return null;
+  }
+
+  return {
+    varName,
+    index,
+    array: decodeObjectHtmlEntities(source, {
+      isAttributeValue: true,
+    }),
+  };
 }
+
+
 
 // export function parseForDirective(xForDirective = "") {
 //   console.log("xForDirective : ", xForDirective);
@@ -319,36 +457,269 @@ export function parseForDirective(xForDirective = "") {
 //   parseForDirective(`post in respone[2].data`)
 // );
 
-function transformDataToVars(data = "") {
-  data = data.trim();
-  const fnRgx = /\.+\(\)/gi;
-  const isFunction = (value = "") => {
-    try {
-      const fn = new Function(`return  ${value}`);
-      return typeof fn == "function" ? true : false;
-    } catch (error) {
-      return false;
+// function transformDataToVars(data = "") {
+//   data = data.trim();
+
+//   if (!data.startsWith("{") || !data.endsWith("}")) return;
+
+//   const isFunction = (value = "") => {
+//     if (typeof value === "function") return true;
+//     if (typeof value !== "string" || !value.trim()) return false;
+
+//     const code = value.trim();
+
+//     try {
+//       if (typeof new Function(`return (${code})`)() === "function")
+//         return true;
+//     } catch {}
+
+//     try {
+//       const obj = new Function(`return ({ ${code} })`)();
+//       if (Object.values(obj).some(item => typeof item === "function"))
+//         return true;
+//     } catch {}
+
+//     try {
+//       const cls = new Function(`return (class { ${code} })`)();
+//       if (
+//         Object.getOwnPropertyNames(cls.prototype).some(
+//           key => key !== "constructor" &&
+//             typeof cls.prototype[key] === "function"
+//         )
+//       ) return true;
+//     } catch {}
+
+//     return false;
+//   };
+
+//   const getFunctionName = (value = "") => {
+//     if (typeof value === "function") return value.name || null;
+//     if (typeof value !== "string" || !value.trim()) return null;
+
+//     const code = value.trim();
+
+//     try {
+//       const fn = new Function(`return (${code})`)();
+//       if (typeof fn === "function") return fn.name || null;
+//     } catch {}
+
+//     try {
+//       const obj = new Function(`return ({ ${code} })`)();
+//       const name = Object.keys(obj).find(
+//         key => typeof obj[key] === "function"
+//       );
+//       if (name) return name;
+//     } catch {}
+
+//     try {
+//       const cls = new Function(`return (class { ${code} })`)();
+//       const name = Object.getOwnPropertyNames(cls.prototype).find(
+//         key => key !== "constructor" &&
+//           typeof cls.prototype[key] === "function"
+//       );
+//       if (name) return name;
+//     } catch {}
+
+//     return null;
+//   };
+
+//   const parsed = parseObjectLiteral(data);
+//   console.log('parsed :' , parsed , data , `******`, data.slice(1, -1));
+
+//   const parseMaped = parsed.map(([key, value]) => {
+//     const code = String(value ?? "").trim();
+
+//     console.log("scope parsed value:", key, code);
+
+//     if (key) {
+//       return `var ${key} = ${code};`;
+//     }
+
+//     if (isFunction(code)) {
+//       const funcName = getFunctionName(code);
+
+//       if (!funcName) {
+//         console.warn("Cannot extract function name:", code);
+//         return;
+//       }
+
+//       if (/^(?:async\s+)?function\b/.test(code)) {
+//         return `${code};`;
+//       }
+
+//       if (/^(?:async\s+)?(?:\*\s*)?[\w$]+\s*\(/.test(code)) {
+//         const isAsync = /^async\s/.test(code);
+//         const method = code.replace(/^async\s+/, "");
+
+//         return `${isAsync ? "async " : ""}function ${method};`;
+//       }
+
+//       return `var ${funcName} = ${code};`;
+//     }
+
+//     return;
+//   }).filter(Boolean);
+
+//   console.log("scope parsed:", parsed, parseMaped);
+
+//   return parseMaped;
+// }
+
+export function safeOuterHTML(el) {
+  if (!el) return "";
+
+  // 1. Handle Text Nodes & Comments natively
+  if (el.nodeType === 3) return el.textContent || "";
+  if (el.nodeType === 8) return `<!--${el.textContent}-->`;
+
+  // Fallback for Document Fragments
+  if (!el.tagName) return el.innerHTML || "";
+
+  const tagName = el.tagName.toLowerCase();
+
+  // 2. Build safely escaped attributes (Fixes the quote bug!)
+  let safeAttrs = "";
+  if (el.attributes) {
+    for (const attr of Array.from(el.attributes)) {
+      const safeValue = escapeHtmlAttribute(attr.value);
+      //  String(attr.value)
+      //     .replace(/&/g, '&amp;')
+      //     .replace(/"/g, '&quot;')
+      //     .replace(/</g, '&lt;')
+      //     .replace(/>/g, '&gt;');
+      safeAttrs += ` ${attr.name}="${safeValue}"`;
     }
-  };
-  if (data.startsWith("{") && data.endsWith("}")) {
-    // console.log(new Function(`return (${data})`)());
-    let parsed = parseObjectLiteral(data.slice(1, -1));
+  }
 
-    const parseMaped = parsed.map(([key, value]) => {
-      if (key) {
-        return `var ${key} = ${value};`;
-      } else if (!key && isFunction(`function ${value}`)) {
-        console.log(new Function(`return function  ${value}`)().name, value);
-        const funcName = new Function(`return function  ${value}`)().name;
-        // return `var ${funcName} = ${value.replace(`function`, "")};`;
-        return `function  ${value};`;
-      }
-    });
+  // 3. Dynamically ask the parser how it structured this specific tag
+  const nativeHTML = el.outerHTML || "";
 
-    console.log("scope parsed : ", parsed, parseMaped);
-    return parseMaped;
-  } else {
-    return;
+  // Check if the parser natively made it self-closing (e.g., <path />)
+  const firstGtIndex = nativeHTML.indexOf(">");
+  const isSelfClosingNatively =
+    firstGtIndex !== -1 && nativeHTML[firstGtIndex - 1] === "/";
+
+  // Check if the parser natively included a closing tag (e.g., </div>)
+  const closingTag = `</${tagName}>`;
+  const hasClosingTagNatively = nativeHTML.trim().endsWith(closingTag);
+
+  // 4. Reconstruct based on the parser's native structure
+  if (isSelfClosingNatively) {
+    return `<${tagName}${safeAttrs} />`;
+  }
+
+  if (!hasClosingTagNatively) {
+    // It's a void element (like <img>, <br>, <input>)
+    return `<${tagName}${safeAttrs}>`;
+  }
+
+  // 5. If it has a closing tag, recursively process children to fix nested attributes too!
+  let innerHTML = "";
+  const children = el.childNodes || [];
+  for (const child of Array.from(children)) {
+    innerHTML += safeOuterHTML(child);
+  }
+
+  return `<${tagName}${safeAttrs}>${innerHTML}</${tagName}>`;
+}
+
+function transformDataToVars(data = "") {
+  try {
+    data = data.trim();
+
+  if (!data.startsWith("{") || !data.endsWith("}")) {
+    console.warn("Data does not start and end with curly braces:", data);
+    return [];
+  }
+
+  const source = `(${decode(data , {isAttributeValue : true})})`;
+
+  // Collect comments with their exact source positions.
+  const comments = [];
+
+  const ast = parseJsObjecFromAcorn(source, {
+    ecmaVersion: "latest",
+    sourceType: "module",
+
+    onComment(isBlock, text, start, end) {
+      comments.push({
+        isBlock,
+        start,
+        end,
+      });
+    },
+  });
+
+  const properties = ast.body[0].expression.properties;
+
+  // Get comments immediately preceding a property.
+  function getLeadingComments(property) {
+    const leading = [];
+    let cursor = property.start;
+
+    for (let i = comments.length - 1; i >= 0; i--) {
+      const comment = comments[i];
+
+      if (comment.end > cursor) continue;
+
+      // Only associate comments separated by whitespace.
+      const between = source.slice(comment.end, cursor);
+
+      if (between.trim() !== "") break;
+
+      leading.unshift(source.slice(comment.start, comment.end));
+
+      cursor = comment.start;
+    }
+
+    return leading.join("\n");
+  }
+
+  const parsed = properties.map((property) => {
+    const key = property.key.name ?? property.key.value;
+
+    const jsdoc = getLeadingComments(property);
+
+    if (property.method) {
+      const fn = property.value;
+
+      // Extract parameters using Acorn's AST boundaries.
+      const params = fn.params.length
+        ? source.slice(fn.params[0].start, fn.params[fn.params.length - 1].end)
+        : "";
+
+      // Extract the actual function body.
+      const body = source.slice(fn.body.start, fn.body.end);
+
+      const prefix = fn.async ? "async " : "";
+      const generator = fn.generator ? "*" : "";
+
+      return [jsdoc, `${prefix}function${generator} ${key}(${params}) ${body}`]
+        .filter(Boolean)
+        .join("\n");
+    }
+
+    // Preserve the original property value and its leading JSDoc.
+    const value = source
+      .slice(property.start, property.end)
+      .replace(/,$/, "")
+      .trim();
+
+    const declaration = `var ${key} = ${value
+      .slice(value.indexOf(":") + 1)
+      .trim()};`;
+
+    return [jsdoc, declaration].filter(Boolean).join("\n");
+  });
+
+  console.log("parsed:", parsed);
+
+  return parsed;
+  } catch (error) {
+    console.error(error);
+    console.warn(`transformDataToVars failed`, data);
+
+    return [];
   }
 }
 
@@ -440,30 +811,196 @@ export async function replaceCssURLS(css = "", callback = (url = "") => {}) {
   return str;
 }
 
-export function defineFontFace({ family, url }) {
-  return css`
-    @font-face {
-      font-family: "${family}";
-      src: ${url};
-    }
-  `;
+const FONT_FILE_PATTERN = /\.(?:ttf|otf|woff2?|eot)(?:[?#]|$)/i;
+
+function getWpSiteBaseUrl(wp_meta = {}) {
+  const value = String(
+    wp_meta?.website_url || wp_meta?.url || wp_meta?.websiteUrl || "",
+  )
+    .trim()
+    .replace(/\/+$/, "");
+
+  if (!value) return "";
+  return /^https?:\/\//i.test(value) ? value : `http://${value}`;
 }
 
 /**
+ * WordPress uploads are public assets, but CSS @font-face requests are always
+ * CORS requests. The main plugin's proxy endpoint returns the font with CORS
+ * headers; `inf_compat=1` busts stale page-cache entries created before those
+ * no-store headers were active.
+ */
+export function getWpFontProxyUrl(rawUrl = "", wp_meta = {}) {
+  if (!rawUrl || typeof rawUrl !== "string") return rawUrl;
+  if (/^(?:data|blob):/i.test(rawUrl)) return rawUrl;
+  // Only absolute URLs need CORS rewriting. Relative fonts.css URLs are
+  // already same-origin with the stylesheet and must stay relative.
+  if (!/^(?:https?:)?\/\//i.test(rawUrl)) return rawUrl;
+
+  const baseUrl = getWpSiteBaseUrl(wp_meta);
+  if (!baseUrl) return rawUrl;
+
+  try {
+    const parsed = new URL(rawUrl, `${baseUrl}/`);
+    if (!["http:", "https:"].includes(parsed.protocol)) return rawUrl;
+
+    const site = new URL(`${baseUrl}/`);
+    if (parsed.origin !== site.origin || !FONT_FILE_PATTERN.test(parsed.pathname)) {
+      return rawUrl;
+    }
+
+    const proxy = new URL("wp-json/infinitely-api/v1/proxy", site);
+    proxy.searchParams.set("url", parsed.href);
+    proxy.searchParams.set("inf_compat", "1");
+    return proxy.href;
+  } catch {
+    return rawUrl;
+  }
+}
+
+/**
+ * Rewrites absolute WordPress font URLs inside CSS (for example the inline
+ * `inf-fonts` stylesheet emitted by the WordPress plugin) to the CORS-safe
+ * proxy endpoint. Other URLs, including third-party CDNs, stay untouched.
+ */
+export function rewriteFontUrlsInCss(cssText = "", wp_meta = {}) {
+  return String(cssText || "").replace(
+    /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi,
+    (match, quote, rawUrl) => {
+      const value = String(rawUrl || "").trim();
+      const proxied = getWpFontProxyUrl(value, wp_meta);
+      return proxied === value ? match : `url(${quote}${proxied}${quote})`;
+    },
+  );
+}
+
+const escapeCssString = (value = "") =>
+  String(value)
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\r/g, "\\A ")
+    .replace(/\n/g, "\\A ");
+
+/**
+ * WP media records usually expose an absolute `source_url`, but older records
+ * can store a root-relative upload URL. Resolve those against the connected
+ * site before deciding whether the font can be emitted as an absolute URL.
+ * Data/blob URLs and bare relative paths are intentionally left alone.
+ */
+function resolveWpAssetUrl(rawUrl = "", wp_meta = {}) {
+  const value = String(rawUrl || "").trim();
+  if (!value || /^(?:data|blob):/i.test(value)) return value;
+  if (/^(?:https?:)?\/\//i.test(value)) return value;
+  if (!value.startsWith("/")) return "";
+
+  const baseUrl = getWpSiteBaseUrl(wp_meta);
+  if (!baseUrl) return "";
+  try {
+    return new URL(value, `${baseUrl}/`).href;
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The builder's style manager writes the font object key (for example
+ * `Alexandria-600-ttf`) into `font-family`, while older saved data may use the
+ * friendly `name` or the lowercase `slug`. Emit every distinct alias so the
+ * canvas and static exports resolve the face in all of those cases.
+ */
+export function getFontFamilyAliases(font = {}, key = "") {
+  const candidates = [
+    key,
+    font?.slug,
+    font?.name,
+    font?.family,
+    font?.fontFamily,
+  ];
+
+  const seen = new Set();
+  return candidates
+    .filter((value) => typeof value === "string" && value.trim())
+    .map((value) => value.trim())
+    .filter((value) => {
+      const normalized = value.toLowerCase();
+      if (seen.has(normalized)) return false;
+      seen.add(normalized);
+      return true;
+    });
+}
+
+export function defineFontFace({ family, url, weight, style, display = "swap" }) {
+  const families = Array.isArray(family) ? family : [family];
+
+  return families
+    .map((name) => {
+      if (!name) return "";
+      return css`
+        @font-face {
+          font-family: "${escapeCssString(name)}";
+          src: ${url};
+          font-display: ${display};
+          ${weight ? `font-weight: ${weight};` : ""}
+          ${style ? `font-style: ${style};` : ""}
+        }
+      `;
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
+ * Builds the @font-face CSS used by the editor, static exports and WordPress.
+ *
+ * The editor and static export write `css/fonts.css` next to a `fonts/`
+ * directory, so their relative `../fonts/<file>` URLs are correct there.
+ * WordPress uploads `fonts.css` as media inside `uploads/YYYY/MM/`, where the
+ * same relative URL resolves to a non-existent `uploads/YYYY/fonts/` path and
+ * also uses the pre-upload filename. WordPress callers must pass
+ * `preferAbsoluteUrls: true` so the real uploaded `source_url` (rewritten to
+ * the CORS-safe proxy when applicable) is emitted instead.
  *
  * @param {import('@/helpers/types').Project} projectData
- * @returns
+ * @param {string} urlException kept for backwards compatibility
+ * @param {{preferAbsoluteUrls?: boolean}} options
+ * @returns {string}
  */
-export const getFonts = (projectData, urlException = "") => {
-  const fonts = Object.values(projectData.fonts);
+export const getFonts = (
+  projectData,
+  urlException = "",
+  { preferAbsoluteUrls = false } = {},
+) => {
+  const fontEntries = Object.entries(projectData?.fonts || {}).filter(
+    ([, font]) => Boolean(font),
+  );
+  const wp_meta =
+    projectData?.wp_meta || projectData?.wpMeta || projectData?.wp_meta_init || {};
 
-  const stringFonts = fonts.map((font) => {
-    //  ( async () => {
-    //     console.log('font res' , await fetch(font.path));
-    //   })();
+  const stringFonts = fontEntries.map(([key, font]) => {
+    const rawUrl = font.isCDN
+      ? font.url || font.source_url || font.fileUrl
+      : font.source_url || font.url || font.fileUrl;
+    const absoluteUrl = resolveWpAssetUrl(rawUrl, wp_meta);
+    const proxiedUrl = getWpFontProxyUrl(absoluteUrl, wp_meta);
+    const hasAbsoluteUrl = /^(?:https?:)?\/\//i.test(proxiedUrl || "");
+    const relativePath = String(font.path || "")
+      .trim()
+      .replace(/^\/+/, "");
+
+    const source =
+      preferAbsoluteUrls && hasAbsoluteUrl
+        ? `url("${escapeCssString(proxiedUrl)}")`
+        : relativePath
+          ? `url("../${escapeCssString(relativePath)}")`
+          : hasAbsoluteUrl
+            ? `url("${escapeCssString(proxiedUrl)}")`
+            : `url("")`;
+
     return defineFontFace({
-      family: font.name,
-      url: font.isCDN ? `url("${font.url}")` : `url("../${font.path}") `,
+      family: getFontFamilyAliases(font, key),
+      url: source,
+      weight: font.weight,
+      style: font.style,
     });
   });
   return stringFonts.join("\n");
@@ -896,8 +1433,8 @@ function CompileMotion(
             return [key, parseObjValue(value)];
           } else if (
             key.startsWith("on") &&
-            /on[A-Z]/gi.test(key) &&
-            !key.toLocaleLowerCase().endsWith("params")
+            /^on[A-Z]/.test(key) &&
+            !key.toLowerCase().endsWith("params")
           ) {
             const isFn = isFunction(value);
             value = //handleValue(value);
@@ -1025,17 +1562,22 @@ export function buildGsapMotionsScript(
 
     let splitTextName =
       motion.splitTextName || `${uniqueId("spltTxt_")}${random(1, 9999)}`;
+
     let tween = `
+    //================={Start split text}==================
     ${
       motion.isSplitText
-        ? `let ${splitTextName} = new SplitText(
+        ? ` window.${splitTextName} = window.${splitTextName} ? window.${splitTextName} : {} ; \n
+
+        ${`window.${splitTextName}.${motion.id}`} = new SplitText(
     \`${compiledMotion.splitTextSelector}\`,
     new Function(\`return (${serializeJavascript(compiledMotion.splitText, {
       space: 2,
     }).replaceAll("\\", "\\\\")})\`)()
   )`
-        : ``
+        : `'No split text here'`
     }
+    //================={End split text}==================
 
     let ${motion.id} = {}; \n\n
     `;
@@ -1057,10 +1599,10 @@ export function buildGsapMotionsScript(
         });
       // console.log("splitTarget", splitTarget, split);
       return cond
-        ? `${splitTextName}.${splitTarget}`
+        ? `window.${splitTextName}.${motion.id}.${splitTarget}`
         : motion?.isLoop
           ? handleMotionSelectorValue(selector, attribute, motion)
-          : `\`${selector}\``;
+          : `\`${selector.replaceAll("self", attribute)}\``;
 
       // return cond ? `new Function( console.log(${splitTextName}[\\\`${splitTarget}\\\`]) ;return ${splitTextName}[\\\`${splitTarget}\\\`])()` : selector;
     };
@@ -1189,23 +1731,25 @@ export function filterMotionsByPage(motions, pageName) {
 export async function cleanMotions(motions, pages, currentPages = {}) {
   const { parseHTML } = await import("linkedom");
   const pagesContent = {};
+  const pagesDocs = {};
   for (const key in pages) {
     const page = pages[key];
     const pageContent =
       currentPages[key] ||
       (await (await opfs.getFile(defineRoot(page.pathes.html))).text());
     pagesContent[page.name] = pageContent;
+    // Parse each page ONCE (was re-parsed per motion -> huge freeze on Run/Kill).
+    pagesDocs[page.name] = parseHTML(doDocument(pageContent)).document;
   }
 
-  for (const key in cloneDeep(motions)) {
+  for (const key in motions) {
     const motion = motions[key];
     let isChange = false;
     const allowedInstances = {};
 
     for (const name in pagesContent) {
       // if (isChange) break;
-      const pageContent = pagesContent[name];
-      const { document } = parseHTML(doDocument(pageContent));
+      const document = pagesDocs[name];
       const mainIdEls = document.querySelectorAll(`[${motionId}="${key}"]`);
       const instancesEls = document.querySelectorAll(
         `[${mainMotionId}="${key}"]`,
@@ -1376,7 +1920,7 @@ export function advancedParse(value) {
  * @param {import('@/helpers/types').Actions} actions
  * @param {string} id
  */
-export const buildFunctionsFromActions = (actions, id, isInstance = false) => {
+export const buildFunctionsFromActions = (actions, id, isInstance = false , loop = false) => {
   // console.log(actions);
 
   const functionsFromParams = actions
@@ -1390,9 +1934,13 @@ export const buildFunctionsFromActions = (actions, id, isInstance = false) => {
             return typeof value == "string"
               ? value.replaceAll(
                   `self`,
-                  `[${
+                 !loop ? `[${
                     isInstance ? interactionInstanceId : interactionId
-                  }="${id}"]`,
+                  }="${id}"]` : `\${(()=>{
+                    const uuid = crypto.randomUUID();
+                      $el.setAttribute('inf-interaction-loop-id', uuid);
+                      return \`[inf-interaction-loop-id="\${uuid}"]\`
+                    })()}`,
                 )
               : value || `undefined`;
           })
@@ -1423,6 +1971,7 @@ export function buildInteractionsAttributes(
         interaction.actions,
         interactionsId,
         isInstance,
+        interaction.loop
       ),
     ]),
   );
@@ -1947,6 +2496,7 @@ export const buildPageData = async (page = "", projectData, projectSetting) => {
     // editorStyles: "",
     symbolsStyles: "",
     templatesStyles: "",
+    previewDevHeaderScripts: "",
     fonts: "",
     bodyAttributes: projectData.pages[`${currentPageId}`].bodyAttributes || {},
     // motions:
@@ -1965,6 +2515,23 @@ export const buildPageData = async (page = "", projectData, projectSetting) => {
 
   const helmet = currentPage.helmet;
 
+  const previewDevHeaderScripts =
+    DEV_PREVIEW_SCRIPT_DEFINITIONS_BEFORE_HEADER_FOR_ALL.map((script) => {
+      if (isFunction(script.condition) && !script.condition(projectSetting))
+        return null;
+      return `
+      <script src="${script.localUrl}" name="${script.name}" ${
+        isPlainObject(script.attributes)
+          ? Object.entries(script.attributes)
+              .map(([key, value]) => `${key}="${value}"`)
+              .join(" ")
+          : ""
+      }></script>
+    `;
+    })
+      .filter(Boolean)
+      .join("\n");
+
   const headerScrtips = getScripts(projectData.jsHeaderLibs, urlException);
 
   const footerScritps = getScripts(projectData.jsFooterLibs, urlException);
@@ -1974,36 +2541,9 @@ export const buildPageData = async (page = "", projectData, projectSetting) => {
   const viewMainScripts = DEV_PREVIEW_SCRIPT_DEFINITIONS.concat(
     buildScripts({
       projectSetting,
+      includeBuildAndPreview: false,
       inserts: [
         {
-          // index: (() => {
-          //   // Real base scripts before GSAP:
-          //   // 0 - infinitely.js
-          //   // 1 - dev.js
-          //   // 2+ - swiper.js (optional)
-          //   // 3+ - swiper-element.js (optional)
-          //   // then GSAP group
-          //   // then petite-vue group
-
-          //   let index = 2; // infinitely.js + dev.js
-
-          //   // swiper adds TWO scripts
-          //   if (projectSetting.enable_swiperjs) {
-          //     index += 2;
-          //   }
-
-          //   // GSAP core
-          //   if (!projectSetting.disable_gsap_core) index++;
-
-          //   // ScrollTrigger
-          //   if (!projectSetting.disable_gsap_scrollTrigger) index++;
-
-          //   // SplitText
-          //   if (!projectSetting.disable_gsap_splitText) index++;
-
-          //   // insert AFTER GSAP group, BEFORE petite-vue
-          //   return index;
-          // })(),
           useLastIndex: true,
           item: {
             name: `${page.name}.js`,
@@ -2018,40 +2558,40 @@ export const buildPageData = async (page = "", projectData, projectSetting) => {
             ),
           },
         },
+        {
+          useLastIndex: true,
+          item: {
+            name: `${currentPageId}.js`,
+            localUrl: `${urlException}/js/${currentPageId}.js`,
+          },
+        },
       ],
     }),
   )
-    .map(
-      (url) =>
-        `<script ${url.localUrl ? `src="${url.localUrl || ""}"` : ""} ${
-          url.attributes && isPlainObject(url.attributes)
-            ? Object.entries(url.attributes).map(
-                ([key, value]) => `${key}="${value}"`,
-              )
-            : ""
-        }>${url.content || ""}</script>`,
-    )
-    .join("\n");
+    .concat(SCRIPT_DEFINITIONS_FOR_BUILD_AND_PREVIEW)
+    .map((url) => {
+      const script = `<script ${url.localUrl ? `src="${url.localUrl || ""}"` : ""} ${
+        url.attributes && isPlainObject(url.attributes)
+          ? Object.entries(url.attributes).map(
+              ([key, value]) => `${key}="${value}"`,
+            )
+          : ""
+      }>${url.content || ""}</script>`;
 
-  // preivewScripts
-  //   .map((src) => {
-  //     if (typeof src === "string") {
-  //       return html` <script src="${src}"></script> `;
-  //     } else if (isPlainObject(src)) {
-  //       return html`
-  //         <script
-  //           ${Object.entries(src)
-  //             .map(([key, value]) => `${key}=${value} `)
-  //             .join(" ")}
-  //         ></script>
-  //       `;
-  //     }
-  //   })
-  //   .join("\n");
+      console.log("url of lib for preview : ", url, script);
+
+      return script;
+    })
+    .join("\n");
 
   const globalScrtip = html`
     <script src="${urlException}/global/global.js"></script>
   `;
+
+  const globalCssLink =
+    projectData.globalCss && projectData.globalCss.slug
+      ? html`<link href="${urlException}/global/global.css" rel="stylesheet" />`
+      : "";
 
   const localScript = html`
     <script src="${urlException}/js/${currentPageId}.js"></script>
@@ -2077,7 +2617,8 @@ export const buildPageData = async (page = "", projectData, projectSetting) => {
   data.content = pageContent || "";
   // data.pageStyle = (await currentPage.css.text()) || "";
   data.globalScript = globalScrtip || "";
-  data.localScript = localScript || "";
+  data.globalCssLink = globalCssLink || "";
+  // data.localScript = localScript || "";
   data.symbolsStyles = currentPage.symbols
     .map(
       (id) =>
@@ -2092,6 +2633,7 @@ export const buildPageData = async (page = "", projectData, projectSetting) => {
     )
     .join("\n");
   // data.fonts = getFonts(projectData, urlException) || "";
+  data.previewDevHeaderScripts = previewDevHeaderScripts || "";
   return data;
 };
 
@@ -2153,6 +2695,7 @@ export async function buildPageContentFromData({
             rel="stylesheet"
           />
           `}
+        ${pageData.globalCssLink}
         <!-- There is {pageData.symbolsStyles} {pageData.templatesStyles} -->
         ${Object.values(projectData.fonts).length
           ? `<link href="${urlException}/css/fonts.css" rel="stylesheet"/>`
@@ -2163,21 +2706,20 @@ export async function buildPageContentFromData({
           id="page-style"
           rel="stylesheet"
         />
-        ${pageData.headerScripts}
+        ${pageData.previewDevHeaderScripts} ${pageData.headerScripts}
         ${projectSetting.enable_spline_viewer
-          ? `<script src="https://unpkg.com/@splinetool/viewer@1.10.27/build/spline-viewer.js" type="module"></script>`
+          ? `<script src="${SPLINE_VIEWER_CDN_URL}" type="module"></script>`
           : ""}
       </head>
 
       <body
-        v-catch="true"
         ${Object.keys(pageData.bodyAttributes || {})
           .filter((key) => Boolean(pageData.bodyAttributes[key]))
           .map((key) => `${key}="${pageData.bodyAttributes[key]}"`)
           .join(" ")}
       >
         ${pageData.content} ${pageData.footerScripts} ${pageData.globalScript}
-        ${pageData.localScript} ${pageData.mainScripts}
+        ${pageData.mainScripts} ${pageData.localScript}
       </body>
     </html>
   `;
@@ -2560,8 +3102,8 @@ export function chunkHtmlElements(html = "") {
 }
 
 /**
- * 
- * @param {import("@/helpers/types").Project & import("@/helpers/types").WpProject} param0 
+ *
+ * @param {import("@/helpers/types").Project & import("@/helpers/types").WpProject} param0
  * @returns {import("@/helpers/types").Project & import("@/helpers/types").WpProject}
  */
 export function getInitProjectData({
@@ -3036,30 +3578,44 @@ export async function initMainAndGlobalFilesForWp({ data }) {
     }),
   );
 
-  // Build main (footer) scripts
+  // Build main (footer) scripts. External scripts keep their canonical CDN URL
+  // in the saved config and are never downloaded into WordPress uploads.
+  const wpScriptDefinitions = buildWpScripts({
+    projectSetting: data.projectSetting,
+  });
+  const externalScriptConfigs = getExternalWpScriptConfigs({
+    projectSetting: data.projectSetting,
+  });
   const mainScripts = await Promise.all(
-    buildWpScripts({
-      projectSetting: data.projectSetting,
-    }).map(async (item) => {
-      const blob = await (await fetch(item.localUrl)).blob();
-      if (isBoolean(item.condition)) {
-        if (item.attributes) {
-          attributes[fileNameToMediaSlug(item.name)] = item.attributes;
+    wpScriptDefinitions
+      .filter((item) => !item.external)
+      .map(async (item) => {
+        const blob = await (await fetch(item.localUrl)).blob();
+        if (isBoolean(item.condition)) {
+          if (item.attributes) {
+            attributes[fileNameToMediaSlug(item.name)] = item.attributes;
+          }
+          if (item.condition) {
+            return new File([blob], item.name, { type: blob.type });
+          } else {
+            return new File([" "], item.name, { type: blob.type });
+          }
         }
-        if (item.condition) {
-          return new File([blob], item.name, { type: blob.type });
-        } else {
-          return new File([" "], item.name, { type: blob.type });
-        }
-      }
-      return new File([blob], item.name, { type: blob.type });
-    }),
+        return new File([blob], item.name, { type: blob.type });
+      }),
   );
 
-  // Build style files
-  const fontsCss = new File([getFonts(data.projectData) || " "], "fonts.css", {
-    type: "text/css",
-  });
+  // Build style files. This file is uploaded into wp-content/uploads/YYYY/MM,
+  // so relative ../fonts URLs would point at the wrong directory and filename.
+  const fontsCss = new File(
+    [
+      getFonts(data.projectData, "", { preferAbsoluteUrls: true }) || " ",
+    ],
+    "fonts.css",
+    {
+      type: "text/css",
+    },
+  );
 
   const mainStyles = await Promise.all(
     buildWpStyles({
@@ -3141,26 +3697,7 @@ export async function initMainAndGlobalFilesForWp({ data }) {
    */
   const files = uploadRes.files;
 
-  const headerCDN = [
-    ...(data.projectSetting.enable_spline_viewer
-      ? [
-          // {
-          //   source_url:
-          //     "https://unpkg.com/@splinetool/viewer@1.10.27/build/spline-viewer.js",
-          //   date: new Date(),
-          //   id: null,
-          //   link: "https://unpkg.com/@splinetool/viewer@1.10.27/build/spline-viewer.js",
-          //   slug: "spline-js",
-          //   modified: new Date(),
-          //   title: "spline.js",
-          //   caption: "spline js for 3d",
-          //   attributes: {
-          //     type: "module",
-          //   },
-          // },
-        ]
-      : []),
-  ];
+  const headerCDN = externalScriptConfigs;
 
   /**
    * @type {import('@/helpers/types').WpProject}
@@ -3393,12 +3930,22 @@ export const buildThemesCss = (themes) => {
           value !== null &&
           String(value).trim() !== ""
         ) {
-          const keySlug = slugify(key);
+          const rawKey = String(key).trim();
+          // Variables authored as absolute names (--color-primary) keep their
+          // exact CSS name. Category-relative keys (primary) are still prefixed
+          // with the category slug (--colors-primary), which is what the Themes
+          // panel creates. Both forms are supported so an agent-created theme
+          // and the var(--...) references it writes always resolve.
+          const absolute = rawKey.startsWith("--");
+          const keySlug = slugify(absolute ? rawKey.slice(2) : rawKey);
 
-          // Combine category and key: e.g., "colors" + "primary" = "colors-primary"
-          const finalKey = categorySlug
-            ? `${categorySlug}-${keySlug}`
-            : keySlug;
+          const finalKey = absolute
+            ? keySlug
+              ? `--${keySlug}`
+              : ""
+            : categorySlug
+              ? `${categorySlug}-${keySlug}`
+              : keySlug;
 
           if (finalKey) {
             lines.push(`${indent}${formatCssVar(finalKey)}: ${value};`);
@@ -3513,11 +4060,9 @@ export const buildThemesCss = (themes) => {
   return cssBlocks.join("\n\n");
 };
 
-
-
 export async function htmlToGrapesJS(html) {
-  const {parseHTML} = await import('linkedom');
-  
+  const { parseHTML } = await import("linkedom");
+
   const { document } = parseHTML(`
     <!doctype html>
     <html>
@@ -3575,4 +4120,17 @@ export async function htmlToGrapesJS(html) {
   }
 
   return Array.from(document.body.childNodes).map(parseNode).filter(Boolean);
+}
+
+export function fixHTML(html = "") {
+  const dom = parseDocument(html, {
+    decodeEntities: true,
+    lowerCaseAttributeNames: false,
+    recognizeSelfClosing: true,
+  });
+
+  return render(dom, {
+    encodeEntities: true,
+    decodeEntities: true,
+  });
 }

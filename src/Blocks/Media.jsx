@@ -228,7 +228,7 @@ export const Media = ({ editor }) => {
               if (!sle && !child) return;
               console.log(editor.Storage.getConfig().autosave);
 
-              sle.addAttributes({ src: newValue }, { avoidStore: true });
+              sle.addAttributes({ src: newValue });
             },
           },
 

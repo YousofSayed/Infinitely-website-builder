@@ -1,3 +1,4 @@
+import { detectDir } from "@/helpers/functions";
 import { refType } from "@/helpers/jsDocs";
 import React, { useEffect, useRef, useState } from "react";
 
@@ -27,6 +28,16 @@ export const Input = ({
   const [val, setVal] = useState(value);
   const inpRef = useRef(refType);
 
+  // Secret fields are never exposed to the generic DOM control bridge.
+  const isSecretField =
+    String(props.type || "").toLowerCase() === "password" ||
+    props["data-mcp-sensitive"] !== undefined;
+  const forwardedProps = isSecretField
+    ? Object.fromEntries(
+        Object.entries(props).filter(([key]) => key !== "data-mcp-value"),
+      )
+    : props;
+
   useEffect(() => {
     setVal(value != undefined ? value : "");
   }, [value]);
@@ -35,9 +46,11 @@ export const Input = ({
 
   return (
     <input
-      {...props}
+      {...forwardedProps}
+      {...(isSecretField ? { "data-mcp-sensitive": "" } : {})}
       // autoFocus={autoFocus}
       // type={type}
+      style={{direction:detectDir(value)}}
       spellCheck={false}
       ref={inpRef}
       value={val}

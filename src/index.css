@@ -1,6 +1,20 @@
-@tailwind base;
+@import "tailwindcss";
+
+@theme {
+  --color-brand-primary: #2563eb;
+
+  --color-surface-main: #020617;
+  --color-surface-secondary: #0f172a;
+  --color-surface-tertiary: #1e293b;
+
+  --color-border-default: #475569;
+
+  --color-text-primary: #f8fafc;
+}
+/* @config "../tailwind.config.js"; */
+/* @tailwind base;
 @tailwind components;
-@tailwind utilities;
+@tailwind utilities; */
 
 * {
   box-sizing: border-box;
@@ -9,6 +23,12 @@
   outline: none;
   /* overflow: visible !important; */
   /* animation: go-to 0.35s ease-in-out forwards ; */
+}
+
+@layer base {
+  button {
+    @apply cursor-pointer;
+  }
 }
 
 .gjs-cv-canvas,
@@ -81,13 +101,13 @@ body {
   overflow: hidden;
 }
 
-body.disable-when-load .disable-when-load {
+body.disable-when-load .disable-when-load , .disable-item {
   position: relative;
   opacity: 0.7 !important;
   user-select: none !important;
 }
 
-body.disable-when-load .disable-when-load::before {
+body.disable-when-load .disable-when-load::before , .disable-item::before {
   content: "";
   position: absolute;
   left: 0;
@@ -97,6 +117,7 @@ body.disable-when-load .disable-when-load::before {
   z-index: 99999999;
   /* background-color: red; */
   cursor: not-allowed !important;
+  /* visibility: hidden; */
 }
 
 #root {
@@ -347,14 +368,52 @@ body.disable-when-load .disable-when-load::before {
   }
 }
 
-.monaco-editor,
-.monaco-editor .overflow-guard {
+/* Keep Monaco's main editor overflow visible */
+.monaco-editor {
   overflow: visible !important;
+}
+
+/* Preserve Monaco's internal scrolling and clipping */
+.monaco-editor .overflow-guard {
+  overflow: hidden !important;
 }
 
 .monaco-editor-hover,
 .monaco-hover {
   z-index: 999999 !important;
+}
+
+.workbench-hover-container:has(.workbench-hover-pointer) {
+  position: fixed !important;
+  z-index: 2147483647 !important;
+  overflow: visible !important;
+  pointer-events: none !important;
+
+  /* Move the complete tooltip above its anchor */
+  translate: 0 calc(-100% - 8px) !important;
+}
+/* 
+.view-line{
+  direction: var(--inf-monaco-dir);
+}
+
+.decorationsOverviewRuler {
+  right: var(--inf-monaco-decorationsOverviewRuler-right);
+  left:  var(--inf-monaco-decorationsOverviewRuler-left);
+} */
+
+/* Restore Monaco's native hover tooltips */
+.workbench-hover-container {
+  display: block;
+  /* background-color: red; */
+}
+
+.workbench-hover .hover-contents[style*="pre-wrap"] {
+  white-space: nowrap !important;
+}
+
+.context-view {
+  min-width: max-content;
 }
 
 .gjs-cv-canvas iframe,
@@ -527,11 +586,10 @@ button.clicked svg path {
 }
 
 .hideScrollBar::-webkit-scrollbar {
-  background-color: rgba(128, 128, 128, 0.315);
-  border-radius: 20px;
-  width: unset !important;
-  position: relative;
-  overflow: hidden;
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  background-color: transparent !important;
 }
 
 /* li{
@@ -568,26 +626,56 @@ button.clicked svg path {
   }
 }
 
+
 .click {
   animation: clickframe 0.2s alternate linear;
 }
 
-/* .shadow-bl{
-  box-shadow: 10px 100px 100px 10px #000;
-} */
 
-[data-viewport-type="element"] {
-  /* @apply py-2; */
+
+.markdown-body {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
 }
 
-/* [data-virtuoso-scroller="true"] > div {
-  @apply p-2;
-} */
+.markdown-body pre {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.markdown-body pre code {
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.markdown-body img,
+.markdown-body video {
+  max-width: 100%;
+  height: auto;
+}
+
+.markdown-body table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+
+
 .gutter {
   scrollbar-gutter: space;
 }
 
-.custom-font-size {
+
+
+@utility custom-font-size {
   font-size: clamp(5px, 0.9vw, 50px);
   text-wrap: nowrap;
 }
@@ -784,6 +872,26 @@ details[open] summary {
   @apply m-0;
 }
 
+.gjs-block.inf-shortcode-block:hover .gjs-block__media,
+.gjs-block.inf-shortcode-block.is-selected .gjs-block__media {
+  color: #fff;
+}
+
+.gjs-block.inf-shortcode-block:hover .gjs-block__media svg,
+.gjs-block.inf-shortcode-block.is-selected .gjs-block__media svg {
+  fill: #fff;
+  stroke: #fff;
+  color: #fff;
+}
+
+/* The icon path has its own stroke attribute, so override it directly. */
+.gjs-block.inf-shortcode-block:hover .gjs-block__media svg *,
+.gjs-block.inf-shortcode-block.is-selected .gjs-block__media svg * {
+  fill: #fff !important;
+  stroke: #fff !important;
+  color: #fff !important;
+}
+
 .gjs-block-label {
   font-size: clamp(10px, 13.5px, 1.5vw, 20px) !important;
   @apply capitalize w-full;
@@ -804,8 +912,9 @@ details[open] summary {
 
 .gjs-highlighter-sel {
   outline: 2.5px solid #2563eb !important;
+  /* display: none !important; */
   /* border-radius: 4px !important; */
-  transition: 0.2s;
+  /* transition: 0.2s; */
   /* width: fit-content; */
 }
 
@@ -819,6 +928,10 @@ details[open] summary {
   stroke-width: 90px !important;
   fill: red;
 }
+
+/* .gjs-selected:not([inf-symbol-id]) {
+  outline: 2px solid red !important;
+} */
 
 [inf-symbol-id].gjs-selected {
   outline: 2px solid var(--symbol-color-hover) !important;
@@ -846,14 +959,158 @@ details[open] summary {
   background-color: red;
 } */
 
-.forceRight {
-  left: unset !important;
-  right: 0 !important;
+
+/* Isolates heavy blurs to prevent full-canvas repaints */
+.gjs-frame-wrapper [class*="blur"] {
+  contain: paint layout style;
+  will-change: transform;
+  transform: translateZ(0);
+}
+
+/* Optimizes the GrapesJS highlighter overlay */
+.gjs-highlighter {
+  pointer-events: none;
+  contain: strict;
+  will-change: transform;
+  transform: translateZ(0);
+  /* display: none !important; */
+}
+
+/* NEVER hide the editor feedback (highlighter / badge / toolbar).
+   The old rules hid them during scroll, which killed the blue border +
+   element name the user expects from the editor. Scroll performance is
+   handled in the canvas (GSAP ticker + compositing), not by hiding UI. */
+.inf-bulk-scroll .gjs-highlighter {
+  pointer-events: none !important;
+}
+
+/* .gjs-toolbar {
+  transition: opacity 0.15s ease-out !important;
+}
+
+.gjs-toolbar,
+.gjs-toolbar * {
+  will-change: opacity, visibility, transform , left , right , contents;
+  contain: paint;
+   transform: translateZ(0);
+}
+
+.gjs-toolbar:not(.toolbar-ready) {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  contain: paint;
+   transform: translateZ(0);
+}
+
+.gjs-toolbar.toolbar-ready {
+  opacity: 1 !important;
+  visibility: visible !important;
+  contain: paint;
+   transform: translateZ(0);
 }
 
 .forceLeft {
   left: 0 !important;
-  right: unset !important;
+  right: auto !important;
+}
+
+.forceRight {
+  right: 0 !important;
+  left: auto !important;
+} */
+
+
+/* Keep the toolbar cheap to composite. */
+.gjs-toolbar {
+  /* transition: opacity 80ms linear !important; */
+  will-change: opacity;
+}
+
+.gjs-toolbar {
+  /* transition: none !important; */
+  transition: opacity .15s linear !important;
+}
+
+/* Hide without removing it from layout. */
+.gjs-toolbar:not(.toolbar-ready) {
+  opacity: 0 !important;
+  visibility: hidden !important;
+}
+
+/* Show immediately after positioning. */
+.gjs-toolbar.toolbar-ready {
+  opacity: 1 !important;
+  visibility: visible !important;
+}
+
+/* Alignment */
+.gjs-toolbar.forceLeft {
+  left: 0 !important;
+  right: auto !important;
+}
+
+.gjs-toolbar.forceRight {
+  right: 0 !important;
+  left: auto !important;
+}
+
+/* Do not force GPU layers on every toolbar descendant. */
+/* Remove the old universal transform, contain, and will-change rules. */
+
+/* Optimize component rendering */
+.gjs-comp {
+  contain: layout style;
+}
+
+/* Optimize iframe content */
+.gjs-frame-wrapper {
+  contain: layout;
+  transform: translateZ(0);
+}
+
+/* Reduce repaints for heavy components */
+.gjs-frame-wrapper > * {
+  contain: layout style;
+}
+
+.inf-bulk-operation .gjs-toolbar,
+.inf-bulk-operation .gjs-highlighter,
+.inf-bulk-operation .gjs-badge,
+.inf-bulk-operation .gjs-resizer-c {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+.inf-bulk-operation * {
+  pointer-events: none !important;
+}
+
+.gjs-toolbar {
+  contain: layout style;
+}
+
+.gjs-toolbar-items {
+  contain: layout style;
+}
+
+.gjs-highlighter {
+  pointer-events: none;
+  contain: strict;
+}
+
+.gjs-frame-wrapper [class*="blur"] {
+  contain: paint;
+  transform: translateZ(0);
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .gjs-rte-toolbar span {
@@ -898,7 +1155,8 @@ details[open] summary {
 .gjs-title,
 .gjs-sm-sector-title {
   direction: rtl;
-  @apply w-full bg-surface-tertiary p-[10px] flex justify-between items-center rounded-lg text-slate-300 break-all capitalize custom-font-size font-bold h-full mr-2 !important;
+  /* @apply w-full bg-surface-tertiary p-[10px] flex justify-between items-center rounded-lg text-slate-300 break-all capitalize custom-font-size font-bold h-full mr-2 !important; */
+  @apply w-full bg-surface-tertiary p-[10px] flex justify-between items-center rounded-lg text-slate-300 break-all capitalize custom-font-size font-bold h-full mr-2;
 }
 
 .gjs-blocks-cs.gjs-one-bg.gjs-two-color {
@@ -914,7 +1172,7 @@ details[open] summary {
 }
 
 .gjs-block-category .gjs-title {
-  @apply hidden !important;
+  @apply !hidden ;
 }
 
 #gjs-mdl-c .modal-content.gjs-sm-properties > div > div:nth-child(3) {
@@ -931,28 +1189,28 @@ details[open] summary {
 
 .gjs-layer-item:hover {
   /* all: unset !important; */
-  @apply bg-surface-tertiary !important;
+  @apply !bg-surface-tertiary ;
 }
 
 .gjs-layer-caret {
-  @apply w-[25px] text-blue-400 !important;
+  @apply !w-[25px] !text-blue-400 ;
 }
 
 .gjs-selected [data-toggle-select=""] .gjs-layer-caret {
-  @apply text-white font-bold w-[27px] !important;
+  @apply !text-white !font-bold !w-[27px] ;
 }
 
 .gjs-layer-vis-on,
 .gjs-layer-vis {
-  @apply w-[20px] !important;
+  @apply !w-[20px] ;
 }
 
 .gjs-layer-count {
-  @apply text-[16px] font-semibold text-blue-400 !important;
+  @apply !text-[16px] !font-semibold !text-blue-400 ;
 }
 
 .gjs-selected [data-toggle-select=""] .gjs-layer-count {
-  @apply text-white font-bold !important;
+  @apply !text-white font-bold ;
 }
 
 .gjs-layer-move {
@@ -960,5 +1218,5 @@ details[open] summary {
 }
 
 .gjs-selected [data-toggle-select=""] {
-  @apply bg-brand-primary !important;
+  @apply !bg-brand-primary ;
 }

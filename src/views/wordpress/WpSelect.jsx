@@ -71,6 +71,7 @@ export const SelectWpTemplate = () => {
           <FitTitle>Select Template</FitTitle>
           <section className="w-[300px]">
             <Select
+              data-mcp-control="wpSelect.template"
               useLoader={isTemplatesLoading || isTemplatesRefetching}
               isFetchingNext={isFetchingNextPage}
               value={template?.slug || ""}
@@ -94,6 +95,7 @@ export const SelectWpTemplate = () => {
           <ShowIf condition={Boolean(template?.slug)}>
             <section className="flex flex-col gap-2 items-center px-2 py-5 rounded-lg bg-slate-900 w-[300px]">
               <Button
+                data-mcp-control="wpSelect.editTemplate"
                 onClick={() => {
                   if (!template.slug) {
                     toast.warn(
@@ -135,6 +137,7 @@ export const SelectWpTemplate = () => {
               <h1 className="text-slate-200 font-semibold">OR</h1>
 
               <Link
+                data-mcp-control="wpSelect.createTemplate"
                 to={"/wordpress/create"}
                 className="font-semibold text-white p-2 rounded-lg bg-green-600"
               >
@@ -166,7 +169,9 @@ export const SelectWpPost = () => {
   const { data: rawTypes, isPending: isTypesLoading } = useWpGet("types");
 
   const types = useMemo(() => {
+    
     if (!rawTypes || !isPlainObject(rawTypes)) return {};
+    console.log('types : ' , rawTypes);
     const filteredTypes = { ...rawTypes };
     types_not_allowed.forEach((type) => delete filteredTypes[type]);
     return filteredTypes;
@@ -187,7 +192,10 @@ export const SelectWpPost = () => {
     isRefetching: isPostsRefetching2,
   } = usePosts(postType);
 
-  const postsData2 = postsDataRes2?.data;
+  const postsData2 = postsDataRes2?.data?.map(post=>{
+    post.slug = decodeURIComponent(post.slug);
+    return post
+  });
 
   console.log("postsData2", postsData2, postType, types);
 
@@ -212,6 +220,7 @@ export const SelectWpPost = () => {
           <FitTitle>Select Post Type</FitTitle>
           <section className="w-[300px]">
             <Select
+              data-mcp-control="wpSelect.postType"
               useLoader={isTypesLoading}
               value={postTypeName}
               inputClassName="text-center bg-slate-900"
@@ -238,13 +247,14 @@ export const SelectWpPost = () => {
             <FitTitle>Select post</FitTitle>
             <section className="w-[300px]">
               <Select
+                data-mcp-control="wpSelect.post"
                 useLoader={isPostsLoading2}
                 // isFetchingNext={isPostsRefetching2}
                 value={pageSlug}
                 inputClassName="text-center bg-slate-900"
                 placeholder="Select post"
                 keywords={
-                  postsData2?.map?.((post) => post.slug).filter?.(Boolean) ?? []
+                  postsData2?.map?.((post) => decodeURIComponent(post.slug)).filter?.(Boolean) ?? []
                 }
                 onAll={(value) => setPageSlug(value)}
                 // onScrollEnd={() => {
@@ -260,6 +270,7 @@ export const SelectWpPost = () => {
           <ShowIf condition={Boolean(pageSlug) && Boolean(postType)}>
             <section className="flex flex-col gap-2 items-center px-2 py-5 rounded-lg bg-slate-900 w-[300px]">
               <Button
+                data-mcp-control="wpSelect.editPost"
                 onClick={async () => {
                   if (!pageSlug) {
                     toast.warn(
@@ -267,7 +278,7 @@ export const SelectWpPost = () => {
                     );
                     return;
                   }
-                  const page = postsData2.find((page) => page.slug === pageSlug);
+                  const page = postsData2.find((page) => decodeURIComponent(page.slug) === pageSlug);
 
                   if (!page) {
                     toast.error(

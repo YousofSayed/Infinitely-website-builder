@@ -17,6 +17,7 @@ import { useRecoilValue } from "recoil";
  */
 export const AddMultiValuestoSingleProp = ({
   cssProp,
+  mcpControlId,
   keywords,
   placeholder = "",
   label = "",
@@ -56,6 +57,7 @@ export const AddMultiValuestoSingleProp = ({
       {label ? <FitTitle className="custom-font-size">{label}</FitTitle> : null}
       <section className="flex justify-between gap-2">
         <Select
+          data-mcp-control={mcpControlId ? `${mcpControlId}.select` : undefined}
           className="p-[unset] px-[unset]"
           placeholder={placeholder}
           setVal={setValue}
@@ -72,6 +74,7 @@ export const AddMultiValuestoSingleProp = ({
           }}
         />
         <SmallButton
+          data-mcp-control={mcpControlId ? `${mcpControlId}.add` : undefined}
           className="bg-surface-secondary"
           onClick={(ev) => {
             addValue();

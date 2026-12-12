@@ -3341,6 +3341,12 @@ Use AI for:
 
 AI should stay focused on Infinitely Studio and website building.
 
+### AI Quality and Safety
+
+For visual UI work, the AI should aim for a strong, intentional result: clear visual direction, hierarchy, type scale, spacing rhythm, restrained palette, responsive layout, accessible states, and purposeful motion. Avoid generic AI-template clichés. Built-in skills can guide this, including `stunning-ui`, `human-crafted-design`, and `frontend-design`.
+
+Changes should be applied as small, validated proposals. The AI must not clear a page or stylesheet and rewrite it as one large streamed replacement. Long tasks should continue as incremental patches so unfinished output cannot erase existing work.
+
 ### AI Chats
 
 You can create multiple chats.
@@ -3392,6 +3398,16 @@ Keep requests focused.
 AI should not produce unrelated, inappropriate, or prohibited content.
 
 Use AI for constructive website-building tasks.
+
+### Custom AI/MCP Extensions
+
+Advanced users can extend Infinitely by JS file:
+
+- **MCP tool:** `mcp/extensions/<name>.mjs` exporting `spec` with `run(args, ctx)`.
+- **Infinitely AI tool:** `src/ai/extensions/<name>.js` using `registerTool(...)`.
+- **AI skill:** `src/ai/extensions/skills/<name>.md`.
+
+Use `inf_extension_scaffold` for starter files, edit the file, restart Infinitely Studio/MCP, and verify with `inf_extension_list`. MCP never executes code passed as a tool argument. The exposed tools operate only on the active Infinitely project (pages, libraries, assets, project data, and WordPress REST for WordPress projects) — there are no tools for reading or writing your computer's files, running terminal commands, or searching your disk. Validation tools such as a page health scan and a project-wide CSS audit let agents check every page and transform legacy custom CSS into utility classes before writing.
 
 ### Agent Task Completion
 

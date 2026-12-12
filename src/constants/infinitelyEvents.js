@@ -35,8 +35,10 @@ export const InfinitelyEvents = {
 
   traits:{
       start : "infinitely:traits:start",
-      end : "infinitely:traits:end"
+      end : "infinitely:traits:end",
+      update_props : "infinitely:traits:update_props"
   },
+
   layers: {
     update: "infinitely:layers:update",
   },
@@ -67,9 +69,15 @@ export const InfinitelyEvents = {
     storeEnd: "infinitely:storage:store:end",
     loadStart: "infinitely:storage:load:start",
     loadEnd: "infinitely:storage:load:end",
+    loadFail: "infinitely:storage:load:fail",
+    clearSaveTimeout: "infinitely:storage:clear-save-timeout",
+    clearLoadTimeout: "infinitely:storage:clear-load-timeout",
   },
   navigator:{
     navigate:'infinitely:navigator:navigate'
+  },
+  outlines:{
+    toggle:'infinitely:outlines:toggle',
   },
   tokens:{
     update:'infinitely:tokens:update'

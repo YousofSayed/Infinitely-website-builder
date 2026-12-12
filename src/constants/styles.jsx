@@ -22,6 +22,7 @@ import {
   containValues,
   cssFonts,
   cursorValues,
+  directionValues,
   filterTypes,
   filterUnits,
   fontWeights,
@@ -31,9 +32,12 @@ import {
   overflowValues,
   pointerEventsValues,
   positionValues,
+  strokeLinecap,
+  strokeLinejoin,
   tabSizeValues,
   textDecorationLineValues,
   textDecorationStyleValues,
+  textFitValues,
   textOverflowValues,
   touchActionValues,
   transformOriginValues,
@@ -84,7 +88,7 @@ export const styles = {
     },
     {
       type: "property",
-      cssProp:'max-height',
+      cssProp: "max-height",
       title: "max height",
     },
     {
@@ -111,10 +115,10 @@ export const styles = {
       keywords: overflowValues,
     },
     {
-      type:'property',
-      title:'z Index',
-      cssProp:'z-index',
-      special:true,
+      type: "property",
+      title: "z Index",
+      cssProp: "z-index",
+      special: true,
     },
     {
       type: "title",
@@ -147,10 +151,10 @@ export const styles = {
       title: "Positioning",
     },
     {
-      title:'position',
-      cssProp:'position',
-      type:'select',
-      keywords:positionValues
+      title: "position",
+      cssProp: "position",
+      type: "select",
+      keywords: positionValues,
     },
     {
       type: "directions",
@@ -192,19 +196,19 @@ export const styles = {
     {
       type: "custom",
       title: "Font",
-      cssProp:'font-family',
+      cssProp: "font-family",
       Component: () => <FontFamily />,
     },
     {
       title: "weight",
-      type:'select',
+      type: "select",
       cssProp: "font-weight",
       keywords: fontWeights,
       splitHyphen: true,
     },
     {
       type: "color",
-      title:'color',
+      title: "color",
       cssProp: "color",
     },
     {
@@ -225,7 +229,7 @@ export const styles = {
     {
       title: "transform",
       type: "multi-choice",
-      cssProp:'text-transform',
+      cssProp: "text-transform",
       choices: [
         { choice: "none", Icon: Icons.textNone },
         { choice: "capitalize", Icon: Icons.textCapitalize },
@@ -241,7 +245,7 @@ export const styles = {
     {
       type: "multi-choice",
       cssProp: "text-align",
-      title:'align',
+      title: "align",
       choices: [
         { choice: "start", Icon: Icons.textStart },
         { choice: "center", Icon: Icons.textCenter },
@@ -314,6 +318,13 @@ export const styles = {
       keywords: writingModeValues,
       cssProp: "writing-mode",
     },
+    {
+      title:'Fit',
+      type:'multi-values-for-single-prop',
+      keywords: textFitValues,
+      separator : ' ',
+      cssProp:'text-fit',
+    }
   ],
   Border: [
     {
@@ -488,8 +499,8 @@ export const styles = {
       keywords: transformOriginValues,
     },
     {
-      title:'Transform',
-      type:'title',
+      title: "Transform",
+      type: "title",
     },
     {
       cssProp: "transform",
@@ -554,15 +565,54 @@ export const styles = {
     {
       type: "multi-values-for-single-prop",
       cssProp: "will-change",
-      title:'will change',
+      title: "will change",
       keywords: willChangeValues,
     },
     {
       type: "multi-values-for-single-prop",
       cssProp: "contain",
-      title:'contain',
+      title: "contain",
       keywords: containValues,
       separator: " ",
+    },
+  ],
+  Svg: [
+    {
+      title: "Fill",
+      cssProp: "--inf-svg-fill",
+      type: "color",
+    },
+    {
+      title: "Stroke",
+      cssProp: "--inf-svg-stroke",
+      type: "color",
+    },
+    {
+      title: "Stroke width",
+      cssProp: "stroke-width",
+      type: "property",
+    },
+    {
+      title: "Stroke linecap",
+      cssProp: "stroke-linecap",
+      type: "select",
+      keywords: strokeLinecap,
+    },
+    {
+      title: "Stroke linejoin",
+      cssProp: "stroke-linejoin",
+      type: "select",
+      keywords: strokeLinejoin,
+    },
+    {
+      title: "Stroke dasharray",
+      cssProp: "stroke-dasharray",
+      type: "property",
+    },
+    {
+      title: "Stroke dashoffset",
+      cssProp: "stroke-dashoffset",
+      type: "property",
     },
   ],
   Others: [
@@ -619,16 +669,22 @@ export const styles = {
       keywords: cursorValues,
     },
     {
-      title:'pointer',
-      cssProp:'pointer-events',
-      type:'select',
-      keywords:pointerEventsValues
+      title: "pointer",
+      cssProp: "pointer-events",
+      type: "select",
+      keywords: pointerEventsValues,
     },
     {
-      title:'Object fit',
-      cssProp:'object-fit',
-      type:'select',
-      keywords:objectFitValues
+      title: "Object fit",
+      cssProp: "object-fit",
+      type: "select",
+      keywords: objectFitValues,
+    },
+    {
+      title:"Direction",
+      cssProp:"direction",
+      type:"select",
+      keywords:directionValues
     }
   ],
 };

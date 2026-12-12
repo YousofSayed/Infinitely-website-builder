@@ -9,7 +9,6 @@ const configs = import.meta.glob("./*.json", {
 const BRAND_BY_HOST = {
   localhost: "infinitely",
   "infinitely.pages.dev": "infinitely",
-  // "builder.easyorders.com": "easyorders",
 };
 
 const host = location.hostname;

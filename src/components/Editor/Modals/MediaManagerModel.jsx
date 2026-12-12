@@ -15,6 +15,8 @@ import {
   getCurrentPageName,
   getProjectData,
   getProjectId,
+  isNormal,
+  isWordpress,
   wpWorkerCallbackMaker,
 } from "@/helpers/functions";
 import { Icons } from "@/components/Icons/Icons";
@@ -28,7 +30,7 @@ import { SmallButton } from "@/components/Editor/Protos/SmallButton";
 import { ToastMsgInfo } from "@/components/Editor/Protos/ToastMsgInfo";
 import { useAutoAnimate } from "@formkit/auto-animate/react";
 import { isArray, set, uniqueId } from "lodash";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { config } from "@/config/brand";
 import { toast } from "react-toastify";
 import { VirtuosoGrid } from "react-virtuoso";
@@ -60,6 +62,7 @@ export const MediaManager = () => {
   const { isBusy, runWithBusy } = useBusy();
   const [animateRef] = useAutoAnimate();
   const [mediaFilesInitialized, setMediaFilesInitialized] = useState(false);
+  const [searchValue, setSearchValue] = useState("");
 
   const qc = useQueryClient();
 
@@ -72,14 +75,6 @@ export const MediaManager = () => {
   const allMediaRef = useRef(); //for normal mode
 
   const projectId = getProjectId();
-  const [queryParams, setQueryParams] = useState({
-    // page: 1,
-    // per_page: 100,
-    search: "",
-    mime_type: "",
-    orderby: "date",
-    order: "desc",
-  });
 
   const {
     mediaFilesData,
@@ -88,14 +83,15 @@ export const MediaManager = () => {
     mediaFilesLoading,
     mediaFilesHasNextPage,
     mediaFilesRefetching,
+    // The hook owns the live query params. The modal used to keep a duplicate
+    // copy, so changing `search` never reached the WordPress REST request.
+    queryParams,
+    setQueryParams,
   } = useWordpressAssets({
-    params: queryParams,
     callback: (files) => {
-      if (!files?.length) return;
       setMediaFilesInitialized(true);
-      setMediaFiles(files);
+      setMediaFiles(Array.isArray(files) ? files : []);
     },
-    deps: [queryParams],
   });
 
   // const {
@@ -157,10 +153,11 @@ export const MediaManager = () => {
       }
       unSelectAll();
       setMediaFilesInitialized(true);
-      setMediaFiles(files);
       allMediaRef.current = files;
+      setSearchForNormal(searchValue);
+      // setMediaFiles(files);
     },
-    // deps: [],
+    deps: [searchValue],
   });
 
   // useNormal(async () => {
@@ -215,7 +212,7 @@ export const MediaManager = () => {
   //   };
   // }, []);
 
-  const isLoading = loading || mediaFilesLoading; //|| mediaFilesRefetching;
+  const isLoading = isNormal()?  loading : isWordpress()  ? mediaFilesLoading : false; //|| mediaFilesRefetching;
   const isRefetching = mediaFilesRefetching || mediaFilesIsFetchingNextPage;
 
   const openUploader = () => {
@@ -265,7 +262,7 @@ export const MediaManager = () => {
             return;
           }
 
-          setLoading(true);
+          // setLoading(true);
           const res = await callWorkerCommand(
             assetsWorker,
             "wp_upload_multiple_files",
@@ -285,13 +282,13 @@ export const MediaManager = () => {
             queryKey: ["wp_get_infinite", "media", projectId],
             refetchType: "all",
           });
-          setLoading(false);
+          // setLoading(false);
           toast.done(tid);
           toast.success(<ToastMsgInfo msg="Files uploaded successfully 🎉" />);
         } catch (error) {
           toast.dismiss(tid);
           toast.error(error.message);
-          setLoading(false);
+          // setLoading(false);
         }
       });
     },
@@ -332,7 +329,7 @@ export const MediaManager = () => {
             await deleteSelected();
             return;
           }
-          setLoading(true);
+          // setLoading(true);
 
           const res = await callWorkerCommand(
             assetsWorker,
@@ -352,7 +349,7 @@ export const MediaManager = () => {
             refetchType: "all",
           });
           unSelectAll();
-          setLoading(false);
+          // setLoading(false);
           toast.dismiss(tid);
           toast.success(<ToastMsgInfo msg="Files deleted successfully 🎉" />);
         } catch (error) {
@@ -362,7 +359,7 @@ export const MediaManager = () => {
               msg={error?.message || `Failed to delete files 😑`}
             />,
           );
-          setLoading(false);
+          // setLoading(false);
           throw error;
         }
       });
@@ -453,23 +450,34 @@ export const MediaManager = () => {
     setMediaSelected([]);
   };
 
+  const setSearchForNormal = useCallback((value = "") => {
+    const clean = String(value ?? "").trim();
+    const files = allMediaRef.current || [];
+    setMediaFilesInitialized(true);
+
+    if (!clean) {
+      setMediaFiles(files);
+      return;
+    }
+
+    const fuse = new Fuse(files, {
+      keys: ["name", "slug"],
+    });
+    setMediaFiles(fuse.search(clean).map((item) => item.item));
+  }, []);
+
   const search = (value) => {
     unSelectAll();
     mediaSelected.length && setMediaFiles([]);
+    setSearchValue(value);
 
     doInNormal(() => {
-      if (!value) {
-        setMediaFiles(allMediaRef.current);
-        return;
-      }
-      const fuse = new Fuse(allMediaRef.current, {
-        keys: ["name", "slug"],
-      });
-      const result = fuse.search(value);
-      setMediaFiles((old) => [...result.map((item) => item.item)]);
+      setSearchForNormal(value);
     });
 
     doInWordpress(() => {
+      // This is the hook's setter, not a local copy, so the REST query key
+      // changes and React Query refetches /media with the new `search`.
       setQueryParams((old) => ({
         ...old,
         search: value,
@@ -551,7 +559,7 @@ export const MediaManager = () => {
               height: "100%",
             }}
             // className="h-full"
-            className="!p-[unset] h-full hideScrollBar"
+            className="!p-[unset] h-full hideScrollBar "
             // itemClassName="p-[unset]"
             endReached={async () => {
               if (mediaFilesHasNextPage && !mediaFilesIsFetchingNextPage)

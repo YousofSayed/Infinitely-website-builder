@@ -16,7 +16,9 @@ import {
   buildWpHeaderScripts,
   buildWpScripts,
   buildWpStyles,
+  getExternalWpScriptConfigs,
   SCRIPT_DEFINITIONS,
+  SPLINE_VIEWER_CDN_URL,
 } from "@/constants/shared";
 
 export const useUpdateWpEditorScriptsInBackground = () => {
@@ -24,21 +26,49 @@ export const useUpdateWpEditorScriptsInBackground = () => {
     doInWordpressAsync(async () => {
       const projectData = await db.projects.get(getProjectId());
       const { projectSettings } = getProjectSettings();
-      if (
-        projectData.mainEditorScripts.footer.length ===
-        buildWpScripts({ projectSetting: projectSettings }).length
-      )
-        return;
+
+      const wpScriptDefinitions = buildWpScripts({
+        projectSetting: projectSettings,
+      });
+      const externalScriptConfigs = getExternalWpScriptConfigs({
+        projectSetting: projectSettings,
+      });
+      const expectedFooterCount = wpScriptDefinitions.filter(
+        (script) => !script.external,
+      ).length;
+      const expectedHeaderCount =
+        buildWpHeaderScripts({ projectSetting: projectSettings }).length +
+        externalScriptConfigs.length;
+      const expectedStyleCount =
+        buildWpStyles({ projectSetting: projectSettings }).length + 1; // fonts.css
+
+      const configuredScripts = [
+        ...(projectData.mainEditorScripts?.footer || []),
+        ...(projectData.mainEditorScripts?.header || []),
+      ];
+      const configuredSplineUrls = configuredScripts
+        .filter((script) =>
+          /spline/i.test(
+            `${script?.slug || ""} ${script?.name || ""} ${script?.source_url || ""}`,
+          ),
+        )
+        .map((script) =>
+          String(script?.source_url || script?.fileUrl || "").toLowerCase(),
+        );
+
+      const expectedSplineUrl = SPLINE_VIEWER_CDN_URL.toLowerCase();
+      const splineIsCurrent = projectSettings.enable_spline_viewer
+        ? configuredSplineUrls.some((url) => url.includes(expectedSplineUrl)) &&
+          !configuredSplineUrls.some((url) => url.includes("spline-js.js"))
+        : configuredSplineUrls.length === 0;
 
       if (
-        projectData.mainEditorScripts.header.length ===
-        buildWpHeaderScripts({ projectSetting: projectSettings }).length
-      )
-        return;
-
-      if (
-        projectData.mainEditorStyles.length ===
-        buildWpStyles({ projectSetting: projectSettings }).length + 1 // +1 for fonts.css
+        (projectData.mainEditorScripts?.footer || []).length ===
+          expectedFooterCount &&
+        (projectData.mainEditorScripts?.header || []).length ===
+          expectedHeaderCount &&
+        (projectData.mainEditorStyles || []).length === expectedStyleCount &&
+        splineIsCurrent
       )
         return;
 

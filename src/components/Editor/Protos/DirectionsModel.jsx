@@ -21,6 +21,7 @@ import { useRecoilValue, useSetRecoilState } from "recoil";
  */
 export const DirectionsModel = ({
   defultoption = "all",
+  mcpControlId,
   tProp,
   rProp,
   bProp,
@@ -146,6 +147,7 @@ export const DirectionsModel = ({
       <section className="flex flex-col gap-2 justify-center items-center bg-surface-tertiary p-2 rounded-lg">
         <div className="flex items-center justify-center">
           <SidesInput
+            mcpControlId={mcpControlId ? `${mcpControlId}.top` : undefined}
             value={vals.tVal}
             placeholder={"Top"}
             cssProp={tProp}
@@ -157,6 +159,7 @@ export const DirectionsModel = ({
         </div>
         <figure className="flex items-center justify-center gap-3">
           <SidesInput
+            mcpControlId={mcpControlId ? `${mcpControlId}.left` : undefined}
             value={vals.lVal}
             placeholder={"Left"}
             cssProp={lProp}
@@ -168,6 +171,7 @@ export const DirectionsModel = ({
 
           <img src={directionsImg} className="w-[40%]  object-fill" alt="" />
           <SidesInput
+            mcpControlId={mcpControlId ? `${mcpControlId}.right` : undefined}
             value={vals.rVal}
             placeholder={"Right"}
             cssProp={rProp}
@@ -179,6 +183,7 @@ export const DirectionsModel = ({
         </figure>
         <div className="flex items-center justify-center">
           <SidesInput
+            mcpControlId={mcpControlId ? `${mcpControlId}.bottom` : undefined}
             value={vals.bVal}
             placeholder="Bottom"
             cssProp={bProp}

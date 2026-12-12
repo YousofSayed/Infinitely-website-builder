@@ -22,6 +22,7 @@ export const OptionsButton = ({
   notifyBg = "bg-brand-primary",
   noArrow = false,
   arrowColor,
+  positionStrategy = "fixed",
   ...props
 }) => {
   const [showTooltip, setShowTooltip] = useState(false);
@@ -86,7 +87,7 @@ export const OptionsButton = ({
           }}
           // noArrow={noArrow}
           // arrowColor={arrowColor}
-          positionStrategy="fixed"
+          positionStrategy={props?.positionStrategy}
           anchorSelect={`#${id.current}`}
           place={place}
           clickable

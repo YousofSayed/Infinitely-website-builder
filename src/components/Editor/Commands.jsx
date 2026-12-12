@@ -1,9 +1,11 @@
-import { directives } from "@/constants/cmds";
+import { decodeHtmlAttribute } from "@/helpers/bridge";
+
 import { InfinitelyEvents } from "@/constants/infinitelyEvents";
 import { commentRgx } from "@/constants/rgxs";
 import { current_symbol_id } from "@/constants/shared";
 import { currentElState } from "@/helpers/atoms";
 import {
+  clearCommnets,
   getAlpineContext,
   getDirectiveContext,
   parseForDirective,
@@ -37,6 +39,8 @@ import { toast } from "react-toastify";
 import { Tooltip } from "react-tooltip";
 import { useRecoilValue } from "recoil";
 import { ShowIf } from "../ShowIf";
+import { decode } from "he";
+import { directives } from "@/constants/cmds";
 
 //
 //
@@ -92,7 +96,9 @@ export const Commands = () => {
       setSelectedAttributes(selectedAttributes);
       setCustomDirectives({
         ...customDirevtives,
-        "v-if": selectedAttributes["v-if"],
+        "v-if": decodeHtmlAttribute(selectedAttributes["v-if"], {
+          isAttributeValue: true,
+        }),
         "v-for": {
           ...(parseForDirective(selectedAttributes["v-for"]) || {}),
         },
@@ -109,24 +115,23 @@ export const Commands = () => {
       setCmdsContext();
     };
     editor.on(InfinitelyEvents.directives.update, callback);
+    editor.on("component:update", setCmdsContext);
     // editor.on('undo', callback);
     // editor.on('redo', callback);
     return () => {
       editor.off(InfinitelyEvents.directives.update, callback);
+      editor.off("component:update", setCmdsContext);
       // editor.off('redo', callback);
       // editor.off('undo', callback);
     };
   }, [editor]);
 
-  const clearCommnets = (string = "") => {
-    return string.replaceAll(commentRgx, "").trim();
-  };
-
   const objectSplitter = (string = "") => {
-    string = clearCommnets(string);
+    // string = clearCommnets(string);
     console.log(string);
 
     if (!string) return "";
+
     if (string.startsWith("(") && string.endsWith(")")) {
       string = string.slice(1, -1).trim();
       if (string.startsWith("{") && string.endsWith("}")) {
@@ -137,6 +142,7 @@ export const Commands = () => {
     } else {
       toast.error(<ToastMsgInfo msg={`Object is not valid`} />);
     }
+
     console.log(string);
   };
 
@@ -273,7 +279,7 @@ export const Commands = () => {
   };
 
   return (
-    <section className="flex flex-col gap-2 mt-2 animate-go-to auto-animate">
+    <section className="flex flex-col gap-2  animate-go-to auto-animate">
       <SearchHeader search={search} />
       <Accordion>
         {/* {selectedType && (
@@ -293,11 +299,28 @@ export const Commands = () => {
                   placeholder="var"
                   value={customDirevtives["v-for"]?.varName || ""}
                   onInput={(ev) => {
+                    // const value = !customDirevtives["v-for"].array ? '' : ev.target.value;
+                    const value = ev.target.value;
+                    // if(!value)handleAddingAttributes('' , 'v-for');
+                    if (
+                      !value &&
+                      !customDirevtives["v-for"].index &&
+                      !customDirevtives["v-for"].array
+                    ) {
+                      handleAddingAttributes("", "v-for");
+                      return;
+                    }
+
+                    handleAddingAttributes(
+                      `(${value} , ${customDirevtives["v-for"].index || ""}) in ${customDirevtives["v-for"].array || ""}`,
+                      "v-for",
+                    );
+
                     setCustomDirectives({
                       ...customDirevtives,
                       "v-for": {
                         ...customDirevtives["v-for"],
-                        varName: ev.target.value,
+                        varName: value,
                       },
                     });
                   }}
@@ -308,11 +331,29 @@ export const Commands = () => {
                   placeholder="index"
                   value={customDirevtives["v-for"]?.index || ""}
                   onInput={(ev) => {
+                    const value = ev.target.value;
+                    // const value = !customDirevtives["v-for"].array ? '' : ev.target.value;
+                    // if(!value)handleAddingAttributes('' , 'v-for');
+
+                    if (
+                      !value &&
+                      !customDirevtives["v-for"].varName &&
+                      !customDirevtives["v-for"].array
+                    ) {
+                      handleAddingAttributes("", "v-for");
+                      return;
+                    }
+
+                    handleAddingAttributes(
+                      `(${customDirevtives["v-for"].varName || ""} , ${value || ""}) in ${customDirevtives["v-for"].array || ""}`,
+                      "v-for",
+                    );
+
                     setCustomDirectives({
                       ...customDirevtives,
                       "v-for": {
                         ...customDirevtives["v-for"],
-                        index: ev.target.value,
+                        index: value,
                       },
                     });
                   }}
@@ -341,13 +382,19 @@ export const Commands = () => {
                       // }
                       // editor.trigger(InfinitelyEvents.directives.update);
                       if (
-                        !customDirevtives["v-for"].varName ||
-                        !customDirevtives["v-for"].index
+                        (!customDirevtives["v-for"].varName ||
+                          !customDirevtives["v-for"].index) &&
+                        value
                       ) {
-                        toast.warn(
+                        return toast.warn(
                           <ToastMsgInfo msg={`Fill all fields please`} />,
                         );
-                        return;
+                      } else if (
+                        !customDirevtives["v-for"].varName &&
+                        !customDirevtives["v-for"].index &&
+                        !value
+                      ) {
+                        return handleAddingAttributes("", "v-for");
                       }
 
                       // if (
@@ -364,12 +411,13 @@ export const Commands = () => {
                       //     "v-for"
                       //   );
                       // }
-                      console.log(
-                        "update code v-for",
-                        `(${customDirevtives["v-for"].varName} , ${customDirevtives["v-for"].index}) in ${value}`.match(
-                          /^\(\s*(\w+)\s*,\s*(\w+)\s*\)\s+in\s+(.+)?$/,
-                        ),
-                      );
+
+                      // console.log(
+                      //   "update code v-for",
+                      //   `(${customDirevtives["v-for"].varName} , ${customDirevtives["v-for"].index}) in ${value}`.match(
+                      //     /^\(\s*(\w+)\s*,\s*(\w+)\s*\)\s+in\s+(.+)?$/,
+                      //   ),
+                      // );
 
                       handleAddingAttributes(
                         `(${customDirevtives["v-for"].varName} , ${customDirevtives["v-for"].index}) in ${value}`,
@@ -382,8 +430,13 @@ export const Commands = () => {
             </AccordionItem>
           )}
 
-        {editor?.getSelected?.()?.parent?.()?.get?.("type") != "wrapper" &&
-          editor?.getSelected?.()?.get?.("type") != "wrapper" && (
+        <ShowIf
+          condition={
+            // editor?.getSelected?.()?.parent?.()?.get?.("type") != "wrapper" &&
+            editor?.getSelected?.()?.get?.("type") != "wrapper"
+          }
+        >
+          {() => (
             <AccordionItem
               title={"if"}
               notify={Boolean(selectedAttributes["v-if"])}
@@ -413,6 +466,7 @@ export const Commands = () => {
               </section>
             </AccordionItem>
           )}
+        </ShowIf>
 
         {/* <AccordionItem title={"teleport"}>
             <section className="mt-2">
@@ -436,7 +490,7 @@ export const Commands = () => {
             cmd.showInAllComponents ||
             (!cmd.showInAllComponents &&
               editor?.getSelected?.()?.get?.("type") != "wrapper" &&
-              editor?.getSelected?.()?.parent?.().get?.("type") != "wrapper")
+              editor?.getSelected?.()?.parent?.()?.get?.("type") != "wrapper")
           ) {
             return (
               <AccordionItem
@@ -457,6 +511,7 @@ export const Commands = () => {
                   <section className="flex gap-2 mt-2">
                     <Select
                       isCode
+                      allowRestAPIModelsContext
                       allowCmdsContext
                       className="p-[unset]"
                       value={
@@ -772,7 +827,11 @@ export const Commands = () => {
                             selectedAttributes,
                             cmd.directive,
                           );
-                          if(cmd.type == "multi-once" && obj && Object.keys(obj).length){
+                          if (
+                            cmd.type == "multi-once" &&
+                            obj &&
+                            Object.keys(obj).length
+                          ) {
                             const clone = cloneDeep(cmds);
                             clone[i].suffixValue = "";
                             clone[i].selectedModifiers = [];
@@ -821,7 +880,7 @@ export const Commands = () => {
                       Add
                     </Button>
 
-                    {/* childs  */}
+                    {/* =========================Nested childs========================  */}
                     {Object.keys(
                       getDirectiveContext(selectedAttributes, cmd.directive),
                     ).map((key, x) => {
@@ -892,6 +951,7 @@ export const Commands = () => {
                               <Select
                                 isCode
                                 allowCmdsContext
+                                allowRestAPIModelsContext
                                 placeholder="Value"
                                 className="p-[unset] "
                                 value={obj[key].value}
@@ -910,39 +970,40 @@ export const Commands = () => {
                                     //   console.log("dsa", obj, key);
 
                                     // }, 50);
-                                    console.log(
-                                      "vaaaaaaaaaaaaaaaaalls",
-                                      (() => {
-                                        const clearedValue =
-                                          clearCommnets(value);
-                                        // console.log(
-                                        //   "valo : ",
-                                        //   value,
-                                        //   objectSplitter(value),
-                                        // );
+                                    // alert("value : ", value);
+                                    // console.log(
+                                    //   "vaaaaaaaaaaaaaaaaalls",
+                                    //   (() => {
+                                    //     const clearedValue =
+                                    //       clearCommnets(value);
+                                    //     // console.log(
+                                    //     //   "valo : ",
+                                    //     //   value,
+                                    //     //   objectSplitter(value),
+                                    //     // );
 
-                                        if (
-                                          clearedValue.startsWith(`(`) &&
-                                          clearedValue.endsWith(`)`)
-                                        ) {
-                                          return objectSplitter(value) || value;
-                                        } else {
-                                          return value;
-                                        }
-                                      })(),
-                                    );
+                                    //     if (
+                                    //       clearedValue.startsWith(`(`) &&
+                                    //       clearedValue.endsWith(`)`)
+                                    //     ) {
+                                    //       return objectSplitter(value) || value;
+                                    //     } else {
+                                    //       return value;
+                                    //     }
+                                    //   })(),
+                                    // );
                                     cmd.nestedCallback({
                                       editor,
                                       targetAttribute: key,
                                       value: cmd.nestedMaybeObjectModel
                                         ? (() => {
-                                            const clearedValue =
-                                              clearCommnets(value);
-                                            console.log(
-                                              "valo : ",
-                                              value,
-                                              objectSplitter(value),
-                                            );
+                                            const clearedValue = value;
+                                            // clearCommnets(value);
+                                            // console.log(
+                                            //   "valo : ",
+                                            //   value,
+                                            //   objectSplitter(value),
+                                            // );
 
                                             if (
                                               clearedValue.startsWith(`(`) &&
@@ -980,12 +1041,6 @@ export const Commands = () => {
                                 value={obj[key].value}
                                 keywords={cmd.nestedInputKeywords || []}
                                 onAll={(value) => {
-                                  // typingTimeout.current &&
-                                  //   clearTimeout(typingTimeout.current);
-                                  // typingTimeout.current = setTimeout(() => {
-
-                                  // });
-
                                   cmd.nestedCallback({
                                     editor,
                                     targetAttribute: key,

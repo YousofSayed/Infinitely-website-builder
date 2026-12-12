@@ -27,6 +27,12 @@ import { UniversalDynamicQuerySelect } from "./UniversalDynamicQuerySelect";
 import { Choices } from "@/components/Editor/Protos/Choices";
 import { useWpUpdateOption } from "@/queries/wp.queries";
 
+// ✅ real choices only — ignores "", null, undefined (keeps 0 / false)
+const getChoices = (val) =>
+  isArray(val)
+    ? val.filter((v) => v !== "" && v !== null && v !== undefined)
+    : [];
+
 const QueryBuilder = () => {
   const [currentQueryId, setCurrentQueryId] = useRecoilState(
     wpCurrentQueryIdState,
@@ -81,7 +87,6 @@ const QueryBuilder = () => {
         isLoading: false,
         autoClose: 3000,
       });
-      
     } catch (error) {
       toast.dismiss(tid);
       toast.error(
@@ -95,7 +100,10 @@ const QueryBuilder = () => {
   };
 
   return (
-    <section className="h-full w-full max-h-full overflow-y-auto hideScrollBar overflow-x-hidden flex flex-col gap-2">
+    <section
+      inf-tokens-container="true"
+      className="h-full w-full max-h-full overflow-y-auto hideScrollBar overflow-x-hidden flex flex-col gap-2 auto-animate"
+    >
       {/* Header / Navigation */}
       <header className="flex gap-2 sticky top-0 left-0 z-50">
         <section
@@ -116,11 +124,6 @@ const QueryBuilder = () => {
           </div>
 
           {/* 🔥 Visual indicator for unsaved changes */}
-          {isChanged && (
-            <span className="text-xs text-yellow-500 font-medium animate-pulse">
-              ● Unsaved Changes
-            </span>
-          )}
         </section>
 
         <Button
@@ -132,6 +135,12 @@ const QueryBuilder = () => {
         </Button>
       </header>
 
+      {isChanged && (
+        <span className="text-xs text-yellow-500 font-medium animate-pulse p-2 bg-surface-tertiary rounded-lg">
+          ● Unsaved Changes
+        </span>
+      )}
+
       {/* Settings Accordion */}
       <Accordion>
         {Object.entries(grouped_wp_query).map(([group, qs]) => (
@@ -142,7 +151,7 @@ const QueryBuilder = () => {
                   key={idx}
                   className="flex flex-col gap-2 p-2 rounded-lg bg-surface-secondary"
                 >
-                  <MiniTitle className={"w-fit !font-medium"}>
+                  <MiniTitle className={"w-fit !font-medium "}>
                     {q.title}
                   </MiniTitle>
 
@@ -185,7 +194,9 @@ const QueryBuilder = () => {
                               currentArr = currentArr ? [currentArr] : [];
                             return {
                               ...old,
-                              [q.key]: [...new Set([...currentArr, value])],
+                              [q.key]: [
+                                ...new Set([...currentArr, value]),
+                              ].filter(Boolean), // ✅ this line
                             };
                           }
                           return { ...old, [q.key]: value };
@@ -203,18 +214,17 @@ const QueryBuilder = () => {
                   </ShowIf>
 
                   {/* 🔥 FIX: Added proper array checking and functional updater */}
+                  {/* 🔥 FIX: hide the wrapper when there are no real choices */}
                   <ShowIf
                     condition={
-                      q.multiple &&
-                      isArray(wpQuery[q.key]) &&
-                      wpQuery[q.key].length > 0
+                      q.multiple && getChoices(wpQuery[q.key]).length > 0
                     }
                   >
                     <section className="flex flex-wrap gap-2 p-1 rounded-lg bg-surface-tertiary overflow-x-auto hideScroll">
                       <Choices
                         className="flex-wrap !p-0.5"
                         keywordClassName="!py-1 !px-2 !text-base"
-                        keywords={wpQuery[q.key]}
+                        keywords={getChoices(wpQuery[q.key])}
                         onCloseClick={(e, keyword, index) => {
                           setWpQuery((old) => ({
                             ...old,
@@ -237,6 +247,7 @@ const QueryBuilder = () => {
     </section>
   );
 };
+
 export const WpQueriesBuilder = () => {
   const projectId = getProjectId();
   const [loading, setLoading] = useState(true);
@@ -254,6 +265,12 @@ export const WpQueriesBuilder = () => {
   const inputRef = useRef(/** @type {HTMLInputElement} */ (null));
 
   const addNewQuery = async () => {
+    // ✅ same guard as the conditions builder
+    if (!newQueryName.trim()) {
+      toast.error(<ToastMsgInfo msg="Please enter a query name" />);
+      return;
+    }
+
     const tid = toast.loading(<ToastMsgInfo msg="Adding new query..." />);
     const uuid = uniqueId(`iNFWPQUERY${uniqueID()}-${random(999, 10000)}`);
     await db.projects.update(+projectId, {
@@ -265,6 +282,7 @@ export const WpQueriesBuilder = () => {
         },
       },
     });
+    setNewQueryName(""); // ✅ clear the input for the next one
     toast.done(tid);
     toast.success(<ToastMsgInfo msg="Query added successfully 💙" />);
   };
@@ -293,21 +311,72 @@ export const WpQueriesBuilder = () => {
   };
 
   const upload = async () => {
-    if (!inputRef.current.files.length) return;
-    inputRef.current.value = null;
+    // 🔥 FIX: grab the file BEFORE resetting the input,
+    // otherwise files[0] is always undefined and import never worked
+    const file = inputRef.current?.files?.[0];
+    if (!file) return;
+
     const tid = toast.loading(<ToastMsgInfo msg="Uploading query..." />);
-    const file = inputRef.current.files[0];
-    const data = await file.text();
-    const parsed = JSON.parse(data);
-    await db.projects.update(+projectId, {
-      queries: {
-        ...queries,
-        [parsed.inf_query_id]: parsed,
-      },
-    });
-    toast.done(tid);
-    toast.success(<ToastMsgInfo msg="Query uploaded successfully 💙" />);
+    try {
+      const data = await file.text();
+      const parsed = JSON.parse(data);
+
+      // ✅ fallback id, same as the conditions builder
+      const uuid =
+        parsed.inf_query_id ||
+        uniqueId(`iNFWPQUERY${uniqueID()}-${random(999, 10000)}`);
+
+      await db.projects.update(+projectId, {
+        queries: {
+          ...queries,
+          [uuid]: parsed,
+        },
+      });
+
+      // reset AFTER reading, so the same file can be imported again
+      inputRef.current.value = null;
+
+      toast.done(tid);
+      toast.success(<ToastMsgInfo msg="Query uploaded successfully 💙" />);
+    } catch (error) {
+      toast.dismiss(tid);
+      toast.error(<ToastMsgInfo msg="Invalid JSON file 😥" />);
+    }
   };
+
+  // ✅ NEW: your exact same "add query" UI, extracted so it can be
+  // rendered in BOTH states (empty + populated). Only one branch is ever
+  // mounted at a time, so the single hidden file input / ref is safe.
+  const addQueryControls = (
+    <>
+      <section className="flex gap-2 w-full">
+        <Input
+          placeholder="Query name"
+          value={newQueryName}
+          onInput={(e) => setNewQueryName(e.target.value)}
+          className="text-center bg-surface-tertiary w-full"
+          onKeyUp={(e) => e.key === "Enter" && addNewQuery()}
+        />
+        <SmallButton onClick={() => inputRef.current?.click()}>
+          <Icons.upload width="20" height="20" strokeColor="white" />
+        </SmallButton>
+
+        <input
+          type="file"
+          hidden
+          ref={inputRef}
+          accept=".json"
+          onChange={upload}
+        />
+      </section>
+      <Button
+        className="text-white justify-center font-semibold bg-surface-tertiary hover:bg-brand-primary transition-colors w-full"
+        onClick={addNewQuery}
+      >
+        Add query
+      </Button>
+    </>
+  );
 
   //   useEffect(() => {
   //     return () => {
@@ -317,86 +386,93 @@ export const WpQueriesBuilder = () => {
   //   }, []);
 
   return (
-    <main className="w-full h-full  max-h-full overflow-y-auto hideScrollBar  flex flex-col gap-2 p-2 bg-surface-secondary animate-to-go">
+    <main className="w-full h-full  max-h-full overflow-y-auto hideScrollBar  flex flex-col gap-2 p-2 bg-surface-secondary animate-to-go auto-animate">
       <ShowIf
         condition={
           Object.keys(queries ?? {}).length > 0 && !currentQueryId && !loading
         }
       >
         {() => (
-          <nav className="flex flex-col gap-2 w-full h-full  animate-to-go">
-            {Object.entries(queries).map(([queryId, query]) => (
-              <section
-                key={query?.id ?? query?.inf_query_name}
-                className="
+          <>
+            {/* ✅ NEW: add / import more queries even when the list isn't empty */}
+            <section className="flex flex-col gap-2 w-full shrink-0">
+              {addQueryControls}
+            </section>
+
+            <nav className="flex flex-col gap-2 w-full h-full  animate-to-go">
+              {Object.entries(queries).map(([queryId, query]) => (
+                <section
+                  key={query?.id ?? query?.inf_query_name}
+                  className="
                         group
                         cursor-pointer flex items-center justify-between gap-2
                         bg-surface-tertiary !p-2 transition-all rounded-lg
                         hover:bg-brand-primary
                         has-[.action-area:hover]:bg-surface-tertiary
                     "
-                onClick={(e) => {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  setCurrentQueryId(queryId);
-                  setWpQuery(query);
-                }}
-              >
-                <h1 className="text-white capitalize font-semibold text-lg pointer-events-none">
-                  {query?.inf_query_name}
-                </h1>
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    setCurrentQueryId(queryId);
+                    setWpQuery(query);
+                  }}
+                >
+                  <h1 className="text-white capitalize font-semibold text-lg pointer-events-none text-nowrap text-ellipsis overflow-hidden">
+                    {query?.inf_query_name}
+                  </h1>
 
-                <section className="flex items-center gap-3">
-                  <div className="action-area flex gap-2 bg-surface-secondary p-1 rounded-lg">
-                    <SmallButton
-                      className="shrink-0 !p-1.5 w-fit"
-                      tooltipTitle="Copy Query Id"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        navigator.clipboard.writeText(
-                          query?.id ?? query?.inf_query_name,
-                        );
-                      }}
+                  <section className="flex items-center gap-3">
+                    <div className="action-area flex gap-2 bg-surface-secondary p-1 rounded-lg">
+                      <SmallButton
+                        className="shrink-0 !p-1.5 w-fit"
+                        tooltipTitle="Copy Query Id"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigator.clipboard.writeText(
+                            query?.id ?? query?.inf_query_name,
+                          );
+                        }}
+                      >
+                        <Icons.copy fill="white" height={18} width={18} />
+                      </SmallButton>
+
+                      <SmallButton
+                        className="shrink-0 !p-1.5 w-fit"
+                        tooltipTitle="Export Query"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          exportQuery(queryId);
+                        }}
+                      >
+                        {Icons.export("white", undefined, 18, 18)}
+                      </SmallButton>
+
+                      <SmallButton
+                        className="shrink-0 !p-1.5 w-fit hover:!bg-[crimson]"
+                        tooltipTitle="Delete Query"
+                        tooltipClassName="!bg-[crimson]"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeQuery(queryId);
+                        }}
+                      >
+                        <Icons.delete />
+                      </SmallButton>
+                    </div>
+
+                    <i
+                      className="arrow -rotate-90 cursor-pointer block"
+                      // onClick={() => {
+                      //   setCurrentQueryId(queryId);
+                      // }}
                     >
-                      <Icons.copy fill="white" height={18} width={18} />
-                    </SmallButton>
-
-                    <SmallButton
-                      className="shrink-0 !p-1.5 w-fit"
-                      tooltipTitle="Export Query"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        exportQuery(queryId);
-                      }}
-                    >
-                      {Icons.export("white", undefined, 18, 18)}
-                    </SmallButton>
-
-                    <SmallButton
-                      className="shrink-0 !p-1.5 w-fit hover:!bg-[crimson]"
-                      tooltipTitle="Delete Query"
-                      tooltipClassName="!bg-[crimson]"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        removeQuery(queryId);
-                      }}
-                    >
-                      <Icons.delete />
-                    </SmallButton>
-                  </div>
-
-                  <i
-                    className="arrow -rotate-90 cursor-pointer block"
-                    // onClick={() => {
-                    //   setCurrentQueryId(queryId);
-                    // }}
-                  >
-                    <Icons.arrow />
-                  </i>
+                      <Icons.arrow />
+                    </i>
+                  </section>
                 </section>
-              </section>
-            ))}
-          </nav>
+              ))}
+            </nav>
+          </>
         )}
       </ShowIf>
 
@@ -409,25 +485,7 @@ export const WpQueriesBuilder = () => {
           <h1 className="text-2xl font-bold  animate-pulse text-slate-200">
             No queries found
           </h1>
-          <section className="flex gap-2 w-full">
-            <Input
-              placeholder="Query name"
-              value={newQueryName}
-              onInput={(e) => setNewQueryName(e.target.value)}
-              className="text-center bg-surface-tertiary w-full"
-            />
-            <SmallButton onClick={() => inputRef.current.click()}>
-              <Icons.upload width="20" height="20" strokeColor="white" />
-            </SmallButton>
-
-            <input type="file" hidden ref={inputRef} onChange={upload} />
-          </section>
-          <Button
-            className="text-white justify-center font-semibold bg-surface-tertiary hover:bg-brand-primary transition-colors w-full"
-            onClick={addNewQuery}
-          >
-            Add query
-          </Button>
+          {addQueryControls}
         </section>
       </ShowIf>
 

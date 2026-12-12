@@ -1,7 +1,9 @@
 import { useEffect, useRef } from "react";
 import { Decode, Hook, Unhook } from "console-feed";
 import { consoleLogs, consoleLogsNotification } from "@/helpers/atoms";
+import { appendConsoleLog } from "@/desktop/mcpConsoleRegistry";
 import { useRecoilState } from "recoil";
+import { getWpMetaConfig, isNormal, isWordpress } from "@/helpers/functions";
 
 export const useConsoleFeed = (target, source, onLog) => {
   const onLogRef = useRef(onLog);
@@ -16,18 +18,40 @@ export const useConsoleFeed = (target, source, onLog) => {
   useEffect(() => {
     const callback = (event) => {
       // Always validate origin in production
+      console.log("all get from preview");
+
+      if (
+        event.origin !== window.location.origin &&
+        event.origin !== "null" &&
+        isNormal()
+      )
+        return;
+      if (isWordpress()) {
+        const wp_meta = getWpMetaConfig();
+
+        console.log('event origin :' , event.origin);
+        
+        if (
+          event.origin !== new URL(wp_meta.website_url).origin &&
+          event.origin !== window.location.origin &&
+          event.origin !== "null"
+        )
+          return;
+      }
+      console.log("all get from preview 2");
+      if (event.data?.type !== "CONSOLE_LOG") return;
+
       if (event.data?.type === "CONSOLE_LOG") {
         // The payload from esm.sh is ready to be rendered immediately
         const decoded = Decode(event.data.payload);
-        setLogs((prev) => [
-          ...prev,
-          {
-            ...decoded,
-            source: event.data?.from,
-            timestamp: Date.now(),
-            id: decoded.id || crypto.randomUUID(),
-          },
-        ]);
+        const record = {
+          ...decoded,
+          source: event.data?.from,
+          timestamp: Date.now(),
+          id: decoded.id || crypto.randomUUID(),
+        };
+        appendConsoleLog(record);
+        setLogs((prev) => [...prev, record]);
 
         setLogsNotification(true);
       }
@@ -37,7 +61,6 @@ export const useConsoleFeed = (target, source, onLog) => {
 
     return () => {
       window.removeEventListener("message", callback);
-      
     };
   }, []);
 
@@ -49,8 +72,8 @@ export const useConsoleFeed = (target, source, onLog) => {
 
     if (!win?.console) {
       // alert('no console');
-      return
-    };
+      return;
+    }
 
     // alert('yes console');
 
@@ -64,15 +87,14 @@ export const useConsoleFeed = (target, source, onLog) => {
 
         setLogsNotification(true);
 
-        return setLogs((logs) => [
-          ...logs,
-          {
-            ...decoded,
-            id: log.id || crypto.randomUUID(),
-            source: source,
-            timestamp: Date.now(),
-          },
-        ]);
+        const record = {
+          ...decoded,
+          id: log.id || crypto.randomUUID(),
+          source: source,
+          timestamp: Date.now(),
+        };
+        appendConsoleLog(record);
+        return setLogs((logs) => [...logs, record]);
       },
       true,
       10000,

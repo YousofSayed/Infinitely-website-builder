@@ -246,14 +246,30 @@ export const Slider = ({ editor }) => {
       return el.tagName.toLowerCase() === "swiper-container";
     },
     view: {
-      onRender({ editor, el, model }) {
+      onRender({ editor, el, model }) { 
         const { projectSettings } = getProjectSettings();
         if (!projectSettings.enable_swiperjs) {
-          el.classList.add("enable-swiper");
-          el.classList.remove("drop");
-          el.querySelectorAll("*").forEach((el) => {
-            el.classList.remove("drop");
+          // el.classList.add("enable-swiper");
+          model.addClass("enable-swiper");
+          // el.classList.remove("drop");
+          model.removeClass("drop");
+          // el.querySelectorAll("*").forEach((el) => {
+          //   el.classList.remove("drop");
+          // });
+          model.find(`*`).forEach((el) => {
+            el.removeClass('drop')
           });
+        }else{
+          // el.classList.remove("enable-swiper");
+          model.removeClass("enable-swiper");
+          // el.classList.add("drop");
+          if(!Boolean(model.components().models.length)) model.addClass("drop");
+          // el.querySelectorAll("*").forEach((el) => {
+          //   el.classList.add("drop");
+          // });
+          // model.find(`*`).forEach((el) => {
+          //   el.addClass('drop')
+          // });
         }
       },
     },

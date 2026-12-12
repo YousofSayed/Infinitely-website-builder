@@ -60,6 +60,7 @@ export function doWorkerPattern(commands) {
         props: {
           done: false,
           error: {
+            ...(error && typeof error === "object" ? error : {}),
             message: error?.message,
             stack: error?.stack,
             name: error?.name,

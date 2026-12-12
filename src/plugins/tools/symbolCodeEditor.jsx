@@ -36,6 +36,7 @@ export const symbolCodeEditor =  (editor) => {
         editor,
         label: reactToStringMarkup(Icons.code({  strokeColor: 'white' })),
         forAll: true,
+        id: 'symbol_code_editor',
         cond: Boolean(symbol.isSymbol),
         commandName: open_symbol_code_editor_modal,
         //   commandCallback(editor) {

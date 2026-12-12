@@ -6,4 +6,7 @@ declare global {
   }
 }
 
+export type ElectronApi = typeof api;
+export type McpApi = typeof api.mcp;
+
 export {};

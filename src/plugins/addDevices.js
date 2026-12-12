@@ -1,7 +1,7 @@
 import { InfinitelyEvents } from "@/constants/infinitelyEvents";
 import { editorContainerInstance } from "@/constants/InfinitelyInstances";
-import { killAllGsapMotions } from "@/helpers/customEvents";
-import { getProjectData, restartGSAPMotions } from "@/helpers/functions";
+import { CANVAS_TRANSITION_DURATION } from "@/constants/shared";
+import { restartGSAPMotions } from "@/helpers/functions";
 
 export let editorObserver;
 
@@ -12,18 +12,32 @@ export let editorObserver;
 export const addDevices = (editor) => {
   let resizerObserver, mutationsObserver;
   let manuallyZoomed = false;
+  let isOutlined = null;
   const deviceManager = editor.DeviceManager;
 
   let timeout;
+  let removedTransitionClassesTimeout;
   let runId = 0;
+  let isTransitionStarted = false;
 
   // 🔥 Memory-based guard. No DOM attributes.
   let lastAppliedZoom = -1;
   let lastAppliedWidth = "";
   let lastObservedWidth = -1;
 
+  // Manual zoom session (a zoom typed in the header zoom input).
+  // `manualZoomBaseWidth` is the canvas width when the manual zoom started:
+  // a resize observer event with that same width was caused by our own zoom
+  // change, not by the user resizing a panel.
+  let manualZoomBaseWidth = -1;
+  let manualZoomGuardUntil = 0;
+
   // 🔥 Stable element to observe. Do NOT observe the element we zoom.
   let resizeTarget = null;
+
+  let zoomObserver = null;
+
+  const container = editor?.getContainer?.();
 
   function getCanvasWrapper() {
     return typeof editor.getContainer === "function"
@@ -56,6 +70,10 @@ export const addDevices = (editor) => {
     return resizeTarget;
   }
 
+  let cachedPaddingTarget = null;
+  let cachedPaddingLeft = 0;
+  let cachedPaddingRight = 0;
+
   function getStableWidth() {
     const canvasWrapper = getCanvasWrapper();
     const target = getResizeTarget();
@@ -71,13 +89,20 @@ export const addDevices = (editor) => {
       return currentZoom ? rectWidth / currentZoom : rectWidth;
     }
 
-    // Parent/host measurement.
-    // Remove padding so we measure usable content width.
-    const styles = window.getComputedStyle(target);
-    const paddingLeft = parseFloat(styles.paddingLeft) || 0;
-    const paddingRight = parseFloat(styles.paddingRight) || 0;
+    // Re-use the width ResizeObserver just measured (contentRect excludes
+    // padding). This avoids a forced getComputedStyle/read per resize frame,
+    // which was a big part of the panel-resize jank.
+    if (lastObservedWidth > 0) return lastObservedWidth;
 
-    return target.clientWidth - paddingLeft - paddingRight;
+    // Cold path (before the observer has fired): measure once and cache padding.
+    if (cachedPaddingTarget !== target) {
+      const styles = window.getComputedStyle(target);
+      cachedPaddingLeft = parseFloat(styles.paddingLeft) || 0;
+      cachedPaddingRight = parseFloat(styles.paddingRight) || 0;
+      cachedPaddingTarget = target;
+    }
+
+    return target.clientWidth - cachedPaddingLeft - cachedPaddingRight;
   }
 
   // Remove all predefined devices
@@ -123,21 +148,22 @@ export const addDevices = (editor) => {
     editor.trigger(InfinitelyEvents.devices.update);
   });
 
-  const zoomToFit = () => {
+  let rafId = null;
+  const zoomToFit = (immediate = false, opts = {}) => {
+    const restartMotionsOnApply = !!opts.restartMotions;
     if (manuallyZoomed) return;
-    console.log('manuallyZoomed : ' , manuallyZoomed);
-    
+
     timeout && clearTimeout(timeout);
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
 
     const thisRun = ++runId;
 
-    timeout = setTimeout(async () => {
-      const projectData = await getProjectData();
-
+    const apply = () => {
       // If another zoomToFit was triggered while awaiting, abort this stale run.
       if (thisRun !== runId) return;
-
-      killAllGsapMotions(projectData && projectData.motions);
 
       if (!editor.Canvas) {
         resizerObserver && resizerObserver.disconnect();
@@ -199,15 +225,13 @@ export const addDevices = (editor) => {
         // Tablet/Mobile: scale down if wrapper is smaller than device width
         const scale = wrapperWidth / targetWidth;
         desiredZoom = scale;
-        desiredIframeWidth = `100%` //`${targetWidth}px`; // Set exact device width so CSS media queries trigger correctly
+        desiredIframeWidth = `100%`; //`${targetWidth}px`; // Set exact device width so CSS media queries trigger correctly
       } else {
         // Tablet/Mobile: wrapper is larger than device, center it with fixed width
         desiredZoom = 1;
         desiredIframeWidth = `${targetWidth}px`;
       }
 
-      console.log(`Zooming is ${desiredZoom} and width is ${desiredIframeWidth}`);
-      
       // Invalid state guard
       if (!isFinite(desiredZoom) || desiredZoom <= 0) return;
 
@@ -227,29 +251,114 @@ export const addDevices = (editor) => {
       // This prevents our own style change from immediately re-triggering RO.
       editorObserver && editorObserver.disconnect();
 
-      canvasWrapper.style.willChange = "zoom";
+      // canvasWrapper.style.willChange = "zoom";
 
       // IMPORTANT:
       // Removed `size` from contain.
       // `contain: size` on an auto-sized editor root can collapse it
       // and cause ResizeObserver loops at startup.
-      canvasWrapper.style.contain = "layout paint";
+      // isOutlined = iframe.contentDocument.body.classList.contains("gjs-dashed");
+      // isOutlined && (iframe.contentDocument.body.style.visibility = 'hidden');
 
-      iframe.style.width = desiredIframeWidth;
-      canvasWrapper.style.zoom = `${desiredZoom}`;
+      // Isolate the repaint of the canvas while the width/zoom changes.
+      // `contain` keeps the layout/paint work inside the canvas box.
+      if (canvasWrapper.style.contain !== "layout paint") {
+        canvasWrapper.style.contain = "layout paint";
+      }
 
-      emitEditorContainerZoom();
-      restartGSAPMotions(editor);
+      // NOTE: the iframe must stay interactive here. Disabling its pointer
+      // events for one frame (an old "optimization") made the hover
+      // outline / badge blink for a frame on every device switch and zoom,
+      // which is exactly the "cut" the user sees.
 
-      // Re-observe after browser has applied the layout/paint.
+      const isDesktopDevice = device === "desktop";
+
+      // iframe.contentDocument.body.classList.add("hide-while-zoom");
+
+      const addTransitionClasses = () => {
+        iframe.contentDocument.body.classList.add("hide-while-zoom");
+      };
+
+      const transitionStartHandler = () => {
+        isTransitionStarted = true;
+        iframe.removeEventListener("transitionstart", transitionStartHandler);
+        addTransitionClasses();
+      };
+
+      iframe.addEventListener("transitionstart", transitionStartHandler);
+      !isTransitionStarted && addTransitionClasses();
+
+      if (iframe.style.width !== desiredIframeWidth) {
+        iframe.style.width = desiredIframeWidth;
+      }
+      const nextZoom = `${desiredZoom}`;
+      const zoomChanged = canvasWrapper.style.zoom !== nextZoom;
+      if (zoomChanged) {
+        canvasWrapper.style.zoom = nextZoom;
+      }
+
+      // Only emit when the value actually changed; emitting on every resize
+      // frame re-rendered the header and caused the remaining resize lag.
+      if (zoomChanged) emitEditorContainerZoom();
+
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
           if (target.isConnected) {
             editorObserver && editorObserver.observe(target);
           }
+          // Only restart motions on actual device switch (heavy). Panel resize / zoom
+          // should not kill+restart all motions or it will freeze the editor.
+          if (restartMotionsOnApply) {
+            const restartMotions = async () => {
+              if (thisRun !== runId) return;
+              try {
+                // `restartGSAPMotions` is a cheap no-op unless animations are
+                // actually running. Previously this killed every motion (and
+                // read the project) on each device switch even when nothing
+                // was running, which made the switch hitch.
+                await restartGSAPMotions(editor);
+              } catch (err) {
+                console.warn("[addDevices] restart motions failed", err);
+              }
+            };
+
+            setTimeout(() => {
+              restartMotions();
+            }, 0);
+          }
         });
       });
-    }, 80);
+    };
+
+    const removeTransitionClasses = () => {
+      const iframe = editor.Canvas.getFrameEl();
+      if (!iframe) return;
+      const transitionendHandler = () => {
+        iframe.removeEventListener("transitionend", transitionendHandler);
+        iframe.contentDocument.body.classList.remove("hide-while-zoom");
+        isTransitionStarted = false;
+        // alert("removeTransitionClasses");
+      };
+
+      isTransitionStarted &&
+        iframe.addEventListener("transitionend", transitionendHandler);
+      !isTransitionStarted && (removedTransitionClassesTimeout = setTimeout(transitionendHandler, 30));
+    };
+
+    if (immediate) {
+      // Device switch: apply now so it feels instant.
+      apply();
+      removedTransitionClassesTimeout && clearTimeout(removedTransitionClassesTimeout);
+      removeTransitionClasses();
+    } else {
+      // Panel/observer resize: throttle to one frame to avoid layout thrash.
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        apply();
+        removedTransitionClassesTimeout && clearTimeout(removedTransitionClassesTimeout);
+        removeTransitionClasses();
+      });
+    }
   };
 
   editorObserver = new ResizeObserver((entries) => {
@@ -259,7 +368,23 @@ export const addDevices = (editor) => {
     // 🔥 Ignore subpixel jitter / self-induced micro changes.
     if (Math.abs(width - lastObservedWidth) < 1) return;
 
+    if (manuallyZoomed) {
+      const causedByOurOwnZoom =
+        Math.abs(width - manualZoomBaseWidth) < 1 ||
+        performance.now() < manualZoomGuardUntil;
+
+      // The observer fired because of our own zoom change -> keep the
+      // manual zoom, there is nothing new to fit.
+      if (causedByOurOwnZoom) return;
+
+      // The panel really changed size -> the manual zoom is over and the
+      // automatic zoom-to-fit takes over again.
+      manuallyZoomed = false;
+    }
+
     lastObservedWidth = width;
+    // const iframe = editor.Canvas.getFrameEl();
+    // iframe.contentDocument.body.classList.add("hide-while-zoom");
     zoomToFit();
   });
 
@@ -270,13 +395,26 @@ export const addDevices = (editor) => {
   }
 
   editor.on("change:device", () => {
+    // A device switch returns to automatic zoom-to-fit. A manual zoom typed
+    // in the header is only kept until the next device change.
+    manuallyZoomed = false;
     lastAppliedZoom = -1;
     lastAppliedWidth = "";
-    lastObservedWidth = -1;
-    zoomToFit();
+    // NOTE: `lastObservedWidth` is NOT reset here: the panel width did not
+    // change, and resetting it forced a `getComputedStyle` + `clientWidth`
+    // read (a forced layout) in the middle of the device switch.
+    // Device switch: apply immediately and restart motions (only here).
+    zoomToFit(true, { restartMotions: true });
   });
 
   editor.onReady(() => {
+    // Set the containment ONCE, outside of any resize/zoom. Changing it
+    // while the frame width animates re-rasterizes the whole canvas.
+    const wrapper = getCanvasWrapper();
+    if (wrapper && wrapper.style.contain !== "layout paint") {
+      wrapper.style.contain = "layout paint";
+    }
+
     zoomToFit();
   });
 
@@ -287,6 +425,8 @@ export const addDevices = (editor) => {
       desktopDevice.set({ widthMedia: window.outerWidth + "px" });
     }
 
+    // A real window resize ends the manual zoom session.
+    manuallyZoomed = false;
     lastAppliedZoom = -1;
     lastAppliedWidth = "";
     lastObservedWidth = -1;
@@ -294,8 +434,22 @@ export const addDevices = (editor) => {
     zoomToFit();
   });
 
-  editor.on(InfinitelyEvents.devices.update_zoom, ({value}) => {
-    manuallyZoomed = value;
+  editor.on(InfinitelyEvents.devices.update_zoom, ({ value }) => {
+    manuallyZoomed = !!value;
+
+    if (manuallyZoomed) {
+      // Remember the width we had when the manual zoom started, so the
+      // resize observer can tell "our own zoom" from "the panel changed".
+      manualZoomBaseWidth = lastObservedWidth;
+      manualZoomGuardUntil = performance.now() + 400;
+      return;
+    }
+
+    // Manual zoom released -> go back to the automatic zoom-to-fit.
+    manualZoomBaseWidth = -1;
+    manualZoomGuardUntil = 0;
+    lastAppliedZoom = -1;
+    lastAppliedWidth = "";
+    zoomToFit();
   });
-  
 };

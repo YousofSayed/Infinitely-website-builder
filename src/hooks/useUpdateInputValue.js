@@ -286,8 +286,9 @@ import {
   getCurrentSelector,
   getStyles,
 } from "@/helpers/functions";
+import { getCachedComponentRules } from "@/helpers/rulesCache";
 import { useEditorMaybe } from "@grapesjs/react";
-import { isFunction } from "lodash";
+import { isFunction, isString } from "lodash";
 import { useCallback, useEffect, useMemo } from "react";
 import { useRecoilState, useRecoilValue } from "recoil";
 
@@ -327,9 +328,10 @@ export const useUpdateInputValue = ({
   function getRuleStyle(isDeviceEvent) {
     if (!editor) return;
     const slEL = editor?.getSelected();
+    if (!slEL) return {};
+
     const Media = getCurrentMediaDevice(editor);
     const currentSelector = getCurrentSelector(selector, slEL);
-    console.log("currentSelector : ", currentSelector, rule);
     // console.log("rule.ruleString : ", rule.ruleString);
     // console.log("rule.atRuleParams : ", rule.atRuleParams);
     // console.log("rule.atRuleType : ", rule.atRuleType);
@@ -353,12 +355,67 @@ export const useUpdateInputValue = ({
     // console.log("mediaAccordingToRule  : ", mediaAccordingToRule);
 
     //==========
-    const outPut = editor.Css.getRule(
-      `${currentSelector}${rule.ruleString}`,
-      mediaAccordingToRule,
-    )?.toJSON()?.style;
+    let outPut =
+      editor.Css.getRule(
+        `${currentSelector}${rule.ruleString}`,
+        mediaAccordingToRule,
+      )?.toJSON()?.style || {};
 
-    // console.log("style output : ", outPut , cssProp , selector , mediaAccordingToRule);
+    if (!Object.keys(outPut).length) {
+      // PERF: this used to call getComponentRules() directly, which
+      // SERIALIZES the whole stylesheet (editor.getCss) and parses it with
+      // css-tree - once per property input. The style panel has dozens of
+      // property inputs, so a single selection ran dozens of full stylesheet
+      // parses. The cached variant reuses the parsed index and the component
+      // cache, so this is now a lookup.
+      const infRulesHandler =
+        {
+          rules: [],
+          stringRules: "",
+        } ||
+        getCachedComponentRules({
+          editor,
+          nested: true,
+          cmp: slEL,
+        });
+
+      const splitSpaces = (value) => {
+        return isString(value) ? value.split(" ").join("") : null;
+      };
+
+      let filteredInfRule = infRulesHandler.rules.filter((rule) => {
+        const ruleString = rule.rule.split(/\{.+\}/gi).join("");
+        const allParentsClasses = (
+          ruleString.split(selector).join("").split(" ") || []
+        ).map((classWithDot) => classWithDot.replace(".", ""));
+
+        const parents = slEL.parents().reverse();
+
+        return (
+          ruleString.endsWith(selector) &&
+          splitSpaces(mediaAccordingToRule.atRuleType) ===
+            splitSpaces(rule.atRuleType) &&
+          splitSpaces(mediaAccordingToRule.atRuleParams) ===
+            splitSpaces(rule.atRuleParams) &&
+          (Boolean(allParentsClasses.length)
+            ? allParentsClasses.some((className) =>
+                parents.some((cmp) => cmp.getClasses().includes(className)),
+              )
+            : true)
+        );
+      });
+
+      outPut = filteredInfRule
+        .map((rule) => rule.styles || {})
+        .reduce((prev, current, cIndex) => {
+          prev = {
+            ...prev,
+            ...current,
+          };
+
+          return prev;
+        }, {});
+    }
 
     return outPut || {};
   }
@@ -369,7 +426,6 @@ export const useUpdateInputValue = ({
       const slEL = editor?.getSelected();
       const Media = getCurrentMediaDevice(editor);
       const currentSelector = getCurrentSelector(selector, slEL);
-      console.log("styles : ", cssProp, currentSelector);
 
       if (keepStylesAsObj) {
         return getRuleStyle(isDeviceEvent);
@@ -421,6 +477,8 @@ export const useUpdateInputValue = ({
             ? getRuleStyle(isDeviceEvent)
             : getRuleStyle(isDeviceEvent)[cssProp] || "";
 
+          console.log("rrrrrrule gog: 0", cssProp, value);
+
           setVal(value);
           onEffect(cssProp, value);
         } else {
@@ -455,6 +513,7 @@ export const useUpdateInputValue = ({
       // animations,
       framesStyles,
       conditionalCmpRules,
+      cmpRules,
       // isFunction(getAllStyles) ? cmpRules : null,
       ...debs,
     ],
@@ -487,11 +546,15 @@ export const useUpdateInputValue = ({
     };
 
     editor.on(InfinitelyEvents.pages.select, pageHandler);
+    editor.on("redo", pageHandler);
+    editor.on("undo", pageHandler);
     editor.on("device:change", deviceHandler);
     editor.on("inf:rules:set", setRuleHandler);
 
     return () => {
       editor.off(InfinitelyEvents.pages.select, pageHandler);
+      editor.off("redo", pageHandler);
+      editor.off("undo", pageHandler);
       editor.off("device:change", deviceHandler);
       editor.off("inf:rules:set", setRuleHandler);
     };

@@ -31,12 +31,44 @@ import { WpSelect } from "./views/wordpress/WpSelect";
 import { ToastContainer } from "react-toastify";
 import { ShowIf } from "./components/ShowIf";
 import Portal from "./components/Editor/Portal";
-
+import Docs from "@/views/Docs";
+import { ActivateLicenseDialog } from "@/components/ActivateLicenseDialog";
+import { useActivateDialog } from "@/hooks/useActivateDialog";
+import { PlanLimitDialog } from "@/components/PlanLimitDialog";
+import { McpServerDialog } from "@/components/McpServerDialog";
+import { usePlanLimitDialog } from "@/hooks/usePlanLimitDialog";
+import { useMcpDialog } from "@/hooks/useMcpDialog";
+import { useMcpAutoStart } from "@/hooks/useMcpAutoStart";
+import { useWorkerToast } from "@/hooks/useWorkerToast";
+  import { initLicenseState } from "@/api/license.api";
+import { useMcpRendererBridge } from "@/desktop/mcpRendererBridge";
+import { useMcpUiRegistry } from "@/desktop/mcpUiRegistry";
+import { electronApi } from "@/utils/electronApi";
+  
+ 
 function App() {
   const [dbAssetsSw, setDBAssetsSw] = useRecoilState(dbAssetsSwState);
   const [appInstalling, setAppInstalling] = useRecoilState(appInstallingState);
   const [appSate, setAppState] = useRecoilState(appTypeStt);
+  const { isActivateDialogOpen, hideActivateDialog } = useActivateDialog();
+  const { limitDialog, hidePlanLimitDialog } = usePlanLimitDialog();
+  const { isMcpDialogOpen, hideMcpDialog } = useMcpDialog();
   const navigate = useNavigate();
+
+  // Installs the renderer-backed MCP capability bridge once. No editor instance
+  // is required here; operations resolve the editor lazily when they run.
+  useMcpUiRegistry();
+  useMcpRendererBridge();
+  // Worker -> UI toast relay, mounted once at the app root so a loader toast
+  // (e.g. "Init Project" while a new project is created) is always dismissed,
+  // even when the message arrives while no route component is mounted.
+  useWorkerToast();
+  useMcpAutoStart();
+
+   // In your root component or main entry:
+  useEffect(() => {
+    initLicenseState();
+  }, []);
 
   useEffect(() => {
     /**
@@ -171,8 +203,7 @@ function App() {
     }
   };
 
-  console.log("electron api :", window.electron);
-  console.log("is desktop:", window.electron?.isDesktop);
+ 
 
   return (
     <>
@@ -201,13 +232,14 @@ function App() {
               {/* <Route path="choose-and-write-model" element={<ChooseModel />}>
               <Route path="dynamic-content" element={<DynamicContent />} />
               <Route
-                path="dynamic-attributes"
+              path="dynamic-attributes"
                 element={<DynamicAttributes />}
               />
             </Route> */}
             </Route>
           </Route>
 
+          <Route path="/docs/*" element={<Docs />} />
           <Route path="/preview" element={<Preview />} />
 
           <Route path="/workspace" element={<Workspace />}></Route>
@@ -220,6 +252,7 @@ function App() {
           {isDevMode() && <Route path="opfs-dev" element={<Opfs />} />}
         </Routes>
       </ShowIf>
+
       <Portal container={document.querySelector(`#root`)}>
         <ToastContainer
           autoClose={3000}
@@ -230,58 +263,24 @@ function App() {
           position="top-left"
           toastClassName="bg-surface-main"
           className="z-[1000000]"
-          style={{ top: window.electron?.isDesktop ? "40px" : "1rem" }}
+          style={{ top: electronApi?.isDesktop ? "40px" : "1rem" }}
+        />
+
+        <ActivateLicenseDialog
+          open={isActivateDialogOpen}
+          onClose={hideActivateDialog}
+        />
+        <PlanLimitDialog
+          open={limitDialog.open}
+          onClose={hidePlanLimitDialog}
+        />
+        <McpServerDialog
+          open={isMcpDialogOpen}
+          onClose={hideMcpDialog}
         />
       </Portal>
     </>
-    // <Suspense fallback={<Loader />}>
-    // <main className="w-full h-full flex flex-col  relative">
-    //   {window.electron?.isDesktop && <ElectronTitleBar />}
-    //   {appInstalling ? (
-    //     <AppInstalling />
-    //   ) : (
-    //     <Routes>
-    //       <Route
-    //         path="/"
-    //         element={<Editor />}
-    //         action={
-    //           Boolean(+localStorage.getItem(current_project_id))
-    //             ? null
-    //             : () => navigate("/workspace")
-    //         }
-    //       >
-    //         <Route path="add-blocks" element={<Blocks />} />
-    //         <Route path="edite">
-    //           <Route path="styling" element={<StyleAside />} />
-    //           <Route path="traits" element={<TraitsAside />} />
-    //           <Route path="commands" element={<Commands />} />
-    //           <Route path="interactions" element={<Interactions />} />
-    //           <Route path="motion" element={<Motion />} />
-    //           {/* <Route path="choose-and-write-model" element={<ChooseModel />}>
-    //           <Route path="dynamic-content" element={<DynamicContent />} />
-    //           <Route
-    //             path="dynamic-attributes"
-    //             element={<DynamicAttributes />}
-    //           />
-    //         </Route> */}
-    //         </Route>
-    //       </Route>
-
-    //       <Route path="/preview" element={<Preview />} />
-
-    //       <Route path="/workspace" element={<Workspace />}></Route>
-    //       <Route path="wordpress/create" element={<WpCreate />}></Route>
-    //       <Route path="wordpress/select" element={<WpSelect />}></Route>
-    //       <Route path="wordpress/preview" element={<Preview />}></Route>
-
-    //       {/* <Route path="/share" element={<Share />}></Route> */}
-
-    //       {isDevMode() && <Route path="opfs-dev" element={<Opfs />} />}
-    //     </Routes>
-    //   )}
-
-    // </main>
-    // </Suspense>
+   
   );
 }
 

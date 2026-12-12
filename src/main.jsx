@@ -18,6 +18,10 @@ import ElectronTitleBar from "./components/desktop/ElectronTitleBar";
 import Portal from "./components/Editor/Portal";
 import { queryClient } from "./utils/queryClient";
 import { animateApp } from "./observers/autoAnimateObserver";
+import { electronApi } from "@/utils/electronApi";
+import "@/ai/customTools";
+import "@/ai/extensions";
+
 
 applyBrandConfig(config);
 setProjectSettings();
@@ -103,43 +107,6 @@ window.fetch = async (input, init) => {
   }
 };
 
-// setTimeout( () => {
-  
-// },10000)
-
-// window.addEventListener('click',()=>{
-//   if(window.done){
-//     return
-//   }
-//   confirm('helooooooooooooooooo')
-//   window.done = true;
-// });
-
-// -----------------------------------------------------------------------------
-// Desktop handling
-// -----------------------------------------------------------------------------
-// if (window.electron?.isDesktop) {
-//   const nativeAlert = window.alert;
-//   const nativeConfirm = window.confirm;
-
-//   window.alert = function (...args) {
-//     const result = nativeAlert.apply(window, args);
-
-//     // Tell Electron the native dialog has closed
-//     window.electron?.dialogClosed?.();
-
-//     return result;
-//   };
-
-//   window.confirm = function (...args) {
-//     const result = nativeConfirm.apply(window, args);
-
-//     // Tell Electron the native dialog has closed
-//     window.electron?.dialogClosed?.();
-
-//     return result;
-//   };
-// }
 
 // -----------------------------------------------------------------------------
 // React
@@ -185,7 +152,7 @@ const Main = () => {
     </QueryClientProvider>
   );
 
-  if (window.electron?.isDesktop)
+  if (electronApi?.isDesktop)
     return (
       <main className="h-full  w-full">
         <Portal>

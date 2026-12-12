@@ -1,0 +1,28 @@
+
+PROPRIETARY SOFTWARE LICENSE
+Infinitely Studio
+Copyright (c) 2026 Infinitely Studio
+
+All rights reserved.
+
+This software and its source code are proprietary
+and owned by Infinitely Studio or its respective
+copyright holder.
+
+Without prior written permission, users may not:
+
+1. Copy, redistribute, or resell this software.
+2. Publish or distribute its source code.
+3. Claim authorship or ownership of the software.
+4. Create or distribute unauthorized derivative
+   versions of the software.
+5. Reverse engineer or decompile the software,
+   except where applicable law permits or requires it.
+
+A license to use this software does not transfer
+ownership or copyright to the user.
+
+All rights not expressly granted are reserved.
+
+This notice is not a substitute for a complete
+end-user license agreement (EULA).

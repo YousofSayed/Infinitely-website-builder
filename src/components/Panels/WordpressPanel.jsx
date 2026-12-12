@@ -5,6 +5,7 @@ import { ShowIf } from "../ShowIf";
 import { WpSettings } from "../Protos/wordpress/WpSettings";
 import { WpQueriesBuilder } from "../Protos/wordpress/WpQueriesBuilder";
 import { WpConditionsBuilder } from "../Protos/wordpress/WpConditionsBuilder";
+import { WpCodeSnippetsBuilder } from "../Protos/wordpress/WpCodeSnippetsBuilder";
 
 export const WordpressPanel = () => {
   const [showsComponents, setShowsComponents] = useRecoilState(
@@ -32,6 +33,14 @@ export const WordpressPanel = () => {
       >
         
         <WpConditionsBuilder />
+      </ShowIf>
+
+      <ShowIf
+        condition={
+          showsComponents.views.wordpress.panels.wpCodeSnippetsBuilder.show
+        }
+      >
+        <WpCodeSnippetsBuilder />
       </ShowIf>
     </>
   );

@@ -15,6 +15,7 @@ import { Looper } from "@/Blocks/Looper";
 import { Media } from "@/Blocks/Media";
 import { NextAndPrevious } from "@/Blocks/NextAndPrevious";
 import { Section } from "@/Blocks/Section";
+import { Shortcode } from "@/Blocks/Shortcode";
 import { Slider } from "@/Blocks/Slider";
 import { SplineScene } from "@/Blocks/SplineScene";
 import { Splitter } from "@/Blocks/Splitter";
@@ -36,6 +37,7 @@ export const customCmps = (editor) => {
   // Template({ editor });
   Container({ editor });
   Section({ editor });
+  Shortcode({ editor });
   Block({ editor });
   Splitter({ editor });
   Looper({ editor });

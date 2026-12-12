@@ -8,7 +8,10 @@ import {
   mainInteractionId,
 } from "@/constants/shared";
 import { currentElState, showsState } from "@/helpers/atoms";
-import { buildInteractionsAttributes } from "@/helpers/bridge";
+import {
+  buildFunctionsFromActions,
+  buildInteractionsAttributes,
+} from "@/helpers/bridge";
 import {
   addClickClass,
   parse,
@@ -89,7 +92,7 @@ export const Interaction = ({
   const editor = useEditorMaybe();
   const [actionName, setActionName] = useState("");
   const [autoAnimateRef] = useAutoAnimate();
-  
+
   const sendToKeyframesGetterWorker = ({ data }) => {
     const { command, props } = data;
     if (data.command == "getKeyFrames") {
@@ -114,7 +117,10 @@ export const Interaction = ({
     const res = await callWorkerCommand(keyframesGetterWorker, "getKeyFrames", {
       projectId: +localStorage.getItem(current_project_id),
       pageName: localStorage.getItem(current_page_id),
-      editorCss: editor.getCss({ keepUnusedStyles: false, avoidProtected: true }),
+      editorCss: editor.getCss({
+        keepUnusedStyles: false,
+        avoidProtected: true,
+      }),
     });
     return res.map((kfrm) => kfrm.name).filter(Boolean);
   };
@@ -148,12 +154,18 @@ export const Interaction = ({
     clonedAction.__tempId = tempId;
 
     // Pre-fill selects with empty arrays so the UI doesn't crash while loading
-    for (const [key, accessValue] of Object.entries(clonedAction?.access || {})) {
-      if (accessValue.keyframes || accessValue.themesNames || accessValue.themesModes) {
-        clonedAction.params[key] = { 
-          type: "select", 
-          keywords: [], 
-          value: clonedAction.params[key]?.value || "" 
+    for (const [key, accessValue] of Object.entries(
+      clonedAction?.access || {},
+    )) {
+      if (
+        accessValue.keyframes ||
+        accessValue.themesNames ||
+        accessValue.themesModes
+      ) {
+        clonedAction.params[key] = {
+          type: "select",
+          keywords: [],
+          value: clonedAction.params[key]?.value || "",
         };
       }
     }
@@ -165,7 +177,7 @@ export const Interaction = ({
       clone[index] = targetInteraction;
       return clone;
     });
-    
+
     setActionName("");
 
     // 2. BACKGROUND FETCH (Happens AFTER the UI has already updated)
@@ -180,15 +192,17 @@ export const Interaction = ({
         const clone = [...prev];
         const targetInteraction = { ...clone[index] };
         const newActions = [...targetInteraction.actions];
-        
-        const actionIdx = newActions.findIndex(a => a.__tempId === tempId);
+
+        const actionIdx = newActions.findIndex((a) => a.__tempId === tempId);
         if (actionIdx === -1) return prev; // Action was deleted before fetch finished
 
         const updatedAction = { ...newActions[actionIdx] };
         delete updatedAction.__tempId; // Clean up temp ID so it doesn't pollute the DB
         const updatedParams = { ...updatedAction.params };
 
-        for (const [key, accessValue] of Object.entries(updatedAction?.access || {})) {
+        for (const [key, accessValue] of Object.entries(
+          updatedAction?.access || {},
+        )) {
           if (accessValue.keyframes) {
             updatedParams[key] = { ...updatedParams[key], keywords: keyframes };
           }
@@ -198,8 +212,8 @@ export const Interaction = ({
               keywords: accessValue.themesNames
                 ? themesData.names
                 : accessValue.themesModes
-                ? themesData.modes
-                : [],
+                  ? themesData.modes
+                  : [],
             };
           }
         }
@@ -268,13 +282,15 @@ export const Interaction = ({
       .forEach((cmp) => {
         cmp.removeAttributes([`v-on:${interaction.event}`]);
         const viewAttrs = Object.keys(cmp.getAttributes()).filter((key) =>
-          viewEvents.includes(key.replace(/v-on:|@/gi, ""))
+          viewEvents.includes(key.replace(/v-on:|@/gi, "")),
         );
         const mountAttrs = Object.keys(cmp.getAttributes()).filter((key) =>
-          mounteEvents.includes(key.replace(/v-on:|@/gi, ""))
+          mounteEvents.includes(key.replace(/v-on:|@/gi, "")),
         );
-        if (viewAttrs.length) cmp.removeAttributes([`v-view`], { avoidStore: true });
-        if (mountAttrs.length) cmp.removeAttributes([`v-mount`], { avoidStore: true });
+        if (viewAttrs.length)
+          cmp.removeAttributes([`v-view`], { avoidStore: true });
+        if (mountAttrs.length)
+          cmp.removeAttributes([`v-mount`], { avoidStore: true });
       });
 
     if (willBeEmpty) {
@@ -298,7 +314,7 @@ export const Interaction = ({
                 ? value.replaceAll(`self`, `[${interactionId}="${id}"]`)
                 : value;
             })
-            .join(",")})`
+            .join(",")})`,
       )
       .join(";");
     return functionsFromParams;
@@ -330,7 +346,9 @@ export const Interaction = ({
             tooltipTitle="Copy Interaction"
             onClick={async (ev) => {
               await navigator.clipboard.writeText(JSON.stringify(interaction));
-              toast.success(<ToastMsgInfo msg={`Interaction copied successfully👍`} />);
+              toast.success(
+                <ToastMsgInfo msg={`Interaction copied successfully👍`} />,
+              );
             }}
           >
             {Icons.copy({ fill: "white" })}
@@ -357,12 +375,17 @@ export const Interaction = ({
             tooltipTitle="Paste Action"
             onClick={async () => {
               pasteAction(await navigator.clipboard.readText());
-              toast.success(<ToastMsgInfo msg={`Action pasted successfully👍`} />);
+              toast.success(
+                <ToastMsgInfo msg={`Action pasted successfully👍`} />,
+              );
             }}
           >
             {Icons.paste({})}
           </SmallButton>
-          <SmallButton tooltipTitle="Add Action" onClick={() => addAction(actionName)}>
+          <SmallButton
+            tooltipTitle="Add Action"
+            onClick={() => addAction(actionName)}
+          >
             {Icons.plus("white")}
           </SmallButton>
         </section>
@@ -384,8 +407,12 @@ export const Interaction = ({
                     className="bg-surface-secondary"
                     tooltipTitle="Copy Action"
                     onClick={async () => {
-                      await navigator.clipboard.writeText(JSON.stringify(action));
-                      toast.success(<ToastMsgInfo msg={`Action copied successfully👍`} />);
+                      await navigator.clipboard.writeText(
+                        JSON.stringify(action),
+                      );
+                      toast.success(
+                        <ToastMsgInfo msg={`Action copied successfully👍`} />,
+                      );
                     }}
                   >
                     {Icons.copy({ fill: "white" })}
@@ -422,7 +449,9 @@ export const Interaction = ({
                           className="p-[unset]"
                           defaultValue={parse(value.value)}
                           placeholder={key}
-                          onSwitch={(val) => addValueToActionParam(key, stringify(val), i)}
+                          onSwitch={(val) =>
+                            addValueToActionParam(key, stringify(val), i)
+                          }
                         />
                       </div>
                     ) : null
@@ -432,7 +461,9 @@ export const Interaction = ({
                       value={value}
                       placeholder={key}
                       className="bg-surface-secondary"
-                      onInput={(ev) => addValueToActionParam(key, ev.target.value, i)}
+                      onInput={(ev) =>
+                        addValueToActionParam(key, ev.target.value, i)
+                      }
                     />
                   )}
                 </section>
@@ -465,7 +496,7 @@ export const Interactions = () => {
   const timeout = useRef(null);
   const oldInteractionsIdRef = useRef();
   const [isWrapper, setIsWrapper] = useState(false);
-  
+
   const syncTimeoutRef = useRef(null);
   const latestInteractionsRef = useRef(interactionsState);
 
@@ -481,7 +512,7 @@ export const Interactions = () => {
   useEffect(() => {
     if (!selectedEl.currentEl) return;
     if (!editor) return;
-    
+
     const sle = editor.getSelected();
     if (!sle) return;
 
@@ -489,14 +520,15 @@ export const Interactions = () => {
 
     const handler = async () => {
       const attributes = sle.getAttributes();
-      const intersectionIdAttr = attributes[interactionId] || attributes[mainInteractionId];
+      const intersectionIdAttr =
+        attributes[interactionId] || attributes[mainInteractionId];
       const instanceAttr = attributes[interactionInstanceId];
-      
+
       setMainId(intersectionIdAttr);
       setInstanceId(instanceAttr);
       setIsInstance(Boolean(instanceAttr));
       setEditeAsMain(!Boolean(instanceAttr));
-      
+
       if (!intersectionIdAttr) {
         setInteractions([]);
         setInteractionsId(intersectionIdAttr);
@@ -507,7 +539,7 @@ export const Interactions = () => {
         setMainId(intersectionIdAttr);
       }
     };
-    
+
     handler();
   }, [selectedEl, editor]);
 
@@ -522,11 +554,13 @@ export const Interactions = () => {
         const { projectSettings } = getProjectSettings();
         const originalAutosave = projectSettings.enable_auto_save;
         editor.Storage.setAutosave(false);
-        
+
         const allSameInteractionsCmps = editor
           .getWrapper()
-          .find(`[${interactionId}="${mainId}"] , [${mainInteractionId}="${mainId}"]`);
-          
+          .find(
+            `[${interactionId}="${mainId}"] , [${mainInteractionId}="${mainId}"]`,
+          );
+
         for (const cmp of allSameInteractionsCmps) {
           const attributes = cmp.getAttributes();
           const cmpInstanceId = attributes[interactionInstanceId];
@@ -538,7 +572,7 @@ export const Interactions = () => {
           );
           cmp.addAttributes(newInteractionsAttributes);
         }
-        
+
         doInNormal(() => {
           workerCallbackMaker(infinitelyWorker, "updateDB", () => {
             setInteractionsAttributes(interactionsId, async () => {
@@ -575,18 +609,35 @@ export const Interactions = () => {
         doInWordpress(() => {
           const wpInteractions = currentInteractions.map((interaction) => {
             if (!interaction?.instances) interaction.instances = {};
-            for (const [id, instance] of Object.entries(interaction.instances)) {
+            for (const [id, instance] of Object.entries(
+              interaction.instances,
+            )) {
               if (!id) continue;
-              instance.attr_for_wp = buildInteractionsAttributes([interaction], id, true);
+              instance.attr_for_wp = buildInteractionsAttributes(
+                [interaction],
+                id,
+                true,
+              );
               instance.id = id;
             }
-            if (isInstance && !isPlainObject(interaction.instances[instanceId])) {
+            if (
+              isInstance &&
+              !isPlainObject(interaction.instances[instanceId])
+            ) {
               interaction.instances[instanceId] = {
                 id: instanceId,
-                attr_for_wp: buildInteractionsAttributes([interaction], instanceId, true),
+                attr_for_wp: buildInteractionsAttributes(
+                  [interaction],
+                  instanceId,
+                  true,
+                ),
               };
             }
-            interaction.attr_for_wp = buildInteractionsAttributes([interaction], mainId, false);
+            interaction.attr_for_wp = buildInteractionsAttributes(
+              [interaction],
+              mainId,
+              false,
+            );
             return interaction;
           });
 
@@ -605,13 +656,20 @@ export const Interactions = () => {
             });
           }, 10);
         });
-      }, 250); 
+      }, 250);
     }
 
     return () => {
       if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
     };
-  }, [interactionsId, interactionsState, editor, mainId, isInstance, instanceId]);
+  }, [
+    interactionsId,
+    interactionsState,
+    editor,
+    mainId,
+    isInstance,
+    instanceId,
+  ]);
 
   const resetStates = () => {
     setIsInstance(false);
@@ -628,7 +686,8 @@ export const Interactions = () => {
     const projectData = await getProjectData();
     const sle = editor.getSelected();
     const sleAttributes = sle.getAttributes();
-    const interactionIdAttr = sleAttributes[interactionId] || sleAttributes[mainInteractionId];
+    const interactionIdAttr =
+      sleAttributes[interactionId] || sleAttributes[mainInteractionId];
     const instanceAttr = sleAttributes[interactionInstanceId];
     const uuid = uniqueId(`iNN${uniqueID()}-${random(999, 10000)}`);
 
@@ -678,20 +737,40 @@ export const Interactions = () => {
     }
     if (
       interactionsState.some(
-        (interaction) => interaction.event.toLowerCase() == eventName.toLowerCase()
+        (interaction) =>
+          interaction.event.toLowerCase() == eventName.toLowerCase(),
       )
     ) {
       toast.warn(<ToastMsgInfo msg={`You already use this interaction...!`} />);
       return;
     }
     const sle = editor.getSelected();
-    if (viewEvents.includes(eventName)) sle.addAttributes({ "v-view": "true" }, { avoidStore: true });
-    if (mounteEvents.includes(eventName)) sle.addAttributes({ "v-mount": "true" }, { avoidStore: true });
+    if (viewEvents.includes(eventName))
+      sle.addAttributes({ "v-view": "true" }, { avoidStore: true });
+    if (mounteEvents.includes(eventName))
+      sle.addAttributes({ "v-mount": "true" }, { avoidStore: true });
+
+    const loopAttributes = ["v-for"];
 
     const uuid = createINNUUID();
-    const newInteraction = { id: uuid, name: uuid, event: eventName, actions: [] };
+    /**
+     * @type {import("@/helpers/types").Interaction}
+     */
+    const newInteraction = {
+      id: uuid,
+      name: uuid,
+      event: eventName,
+      actions: [],
+      // is_loop: sle
+      //   .parents()
+      //   .some((parent) =>
+      //     Object.keys(parent.attributes).some((key) =>
+      //       loopAttributes.includes(key),
+      //     ),
+      //   ),
+    };
     const newInteractions = [...interactionsState, newInteraction];
-    
+
     await getAndSetIdHandle(newInteractions);
     sle.addAttributes({ [`v-on:${eventName}`]: "" });
     setEventName("");
@@ -699,13 +778,21 @@ export const Interactions = () => {
 
   const pasteInteraction = async (interaction = "") => {
     const parsedInteraction = parse(interaction);
-    if (!(parsedInteraction && parsedInteraction?.actions && parsedInteraction?.id)) {
+    if (
+      !(
+        parsedInteraction &&
+        parsedInteraction?.actions &&
+        parsedInteraction?.id
+      )
+    ) {
       toast.error(<ToastMsgInfo msg={`Invalid interaction!`} />);
       return;
     }
     if (
       interactionsState.some(
-        (interaction) => interaction.event.toLowerCase() == parsedInteraction.event.toLowerCase()
+        (interaction) =>
+          interaction.event.toLowerCase() ==
+          parsedInteraction.event.toLowerCase(),
       )
     ) {
       toast.warn(<ToastMsgInfo msg={`You already use this interaction...!`} />);
@@ -720,17 +807,21 @@ export const Interactions = () => {
     const sle = editor.getSelected();
     if (!sle) return;
     const cnfrm = confirm(
-      `Are you sure you want to delete those interactions? All instances will be removed from all pages, and you won’t be able to undo them on other pages (but you can undo them on the current page; symbols are exceptions)`
+      `Are you sure you want to delete those interactions? All instances will be removed from all pages, and you won’t be able to undo them on other pages (but you can undo them on the current page; symbols are exceptions)`,
     );
     if (!cnfrm) return;
     editor.Storage.setAutosave(false);
     const allSameInteractionsCmps = editor
       .getWrapper()
-      .find(`[${mainInteractionId}="${mainId}"][${interactionInstanceId}] , [${interactionId}="${mainId}"]`);
+      .find(
+        `[${mainInteractionId}="${mainId}"][${interactionInstanceId}] , [${interactionId}="${mainId}"]`,
+      );
 
     for (const cmp of allSameInteractionsCmps) {
       cmp.removeAttributes([
-        ...Object.keys(buildInteractionsAttributes(interactionsState, mainId) || {}),
+        ...Object.keys(
+          buildInteractionsAttributes(interactionsState, mainId) || {},
+        ),
         mainInteractionId,
         interactionId,
         interactionInstanceId,
@@ -747,7 +838,7 @@ export const Interactions = () => {
         editor.Storage.setAutosave(projectSettings.enable_auto_save);
         preventSelectNavigation(editor, sle);
       },
-      `[${mainInteractionId}="${mainId}"][${interactionInstanceId}] , [${interactionId}="${mainId}"] `
+      `[${mainInteractionId}="${mainId}"][${interactionInstanceId}] , [${interactionId}="${mainId}"] `,
     );
   };
 
@@ -765,6 +856,30 @@ export const Interactions = () => {
   const removeInstance = () => {
     const sle = editor.getSelected();
     if (!sle) return;
+    // const interaction = interactionsState.find(
+    //   (interaction) => interaction.id === selectedInteractionId,
+    // );
+
+    // if (!interaction) {
+    //   toast.error(<ToastMsgInfo msg={`Invalid interaction!`} />);
+    //   return;
+    // }
+
+    // const { projectSettings } = getProjectSettings();
+
+    interactionsState.forEach((interaction) => {
+      // let attributeValue = sle.getAttributes()[`v-on:${interaction.event}`];
+
+      // interaction.actions.forEach((action) => {
+      //   attributeValue = attributeValue.replaceAll(
+      //     buildFunctionsFromActions([action], interaction.id, true),
+      //     "",
+      //   );
+      // });
+
+      sle.removeAttributes([`v-on:${interaction.event}`]);
+    });
+
     sle.removeAttributes([mainInteractionId, interactionInstanceId]);
     preventSelectNavigation(editor, sle);
   };
@@ -775,7 +890,9 @@ export const Interactions = () => {
     const projectData = await getProjectData();
     const newUUID = createINNUUID();
     sle.addAttributes({ [interactionId]: newUUID });
-    const oldInteractions = cloneDeep(projectData.interactions[selectedInteractionId]);
+    const oldInteractions = cloneDeep(
+      projectData.interactions[selectedInteractionId],
+    );
     projectData.interactions[newUUID] = oldInteractions;
     await db.projects.update(+localStorage.getItem(current_project_id), {
       interactions: projectData.interactions,
@@ -797,16 +914,23 @@ export const Interactions = () => {
     if (!mainId) {
       sle.addAttributes({ [interactionId]: newUUID });
     } else {
-      const attrbiutesV = buildInteractionsAttributes(interactionsState, mainId, isInstance);
+      const attrbiutesV = buildInteractionsAttributes(
+        interactionsState,
+        mainId,
+        isInstance,
+      );
       editor
         .getWrapper()
-        .find(`[${interactionId}="${mainId}"] , [${mainInteractionId}="${mainId}"]`)
+        .find(
+          `[${interactionId}="${mainId}"] , [${mainInteractionId}="${mainId}"]`,
+        )
         .forEach((cmp) => {
           cmp.removeAttributes(Object.keys(attrbiutesV));
         });
       await removeAttributesInAllPages({
         selectors: {
-          [`[${interactionId}="${mainId}"] , [${mainInteractionId}="${mainId}"]`]: { ...attrbiutesV },
+          [`[${interactionId}="${mainId}"] , [${mainInteractionId}="${mainId}"]`]:
+            { ...attrbiutesV },
         },
       });
     }
@@ -815,7 +939,9 @@ export const Interactions = () => {
       interactions: projectData.interactions,
     });
     preventSelectNavigation(editor, sle);
-    toast.success(<ToastMsgInfo msg={`Interactions uploaded successfully👍`} />);
+    toast.success(
+      <ToastMsgInfo msg={`Interactions uploaded successfully👍`} />,
+    );
     ev.target.value = "";
   };
 
@@ -825,25 +951,41 @@ export const Interactions = () => {
       content: JSON.stringify(interactionsState),
       mimeType: "application/json",
     });
-    toast.success(<ToastMsgInfo msg={`Interactions downloaded successfully👍`} />);
+    toast.success(
+      <ToastMsgInfo msg={`Interactions downloaded successfully👍`} />,
+    );
   };
 
+  const makeInteractionsLoop = (value) => {
+    const clone = cloneDeep(interactionsState);
+    clone.forEach((interaction) => {
+      interaction.loop = value;
+    });
+
+    setInteractions(clone);
+  };
+
+  const isLoop = interactionsState.some((interaction) => interaction.loop);
+
   return (
-    <Memo className="h-full">
+    <Memo className="h-full  auto-animate animate-go-to">
       <ShowIf condition={!isWrapper}>
         <UndoRedoContainer
           defaultValue={interactionsType}
-          className="h-full"
+          className="h-full auto-animate animate-go-to"
           state={[interactionsState, setInteractions]}
           showProp="interactionsBuilder"
         >
           <section
             ref={autoAnimateRef}
-            className={`relative  w-full h-full flex flex-col gap-2 my-2 ${
+            className={`relative  w-full h-full flex flex-col gap-2  ${
               isInstance && !editeAsMain ? "overflow-hidden" : "overflow-auto"
             } hideScrollBar animate-go-to auto-animate`}
           >
-            <header ref={autoAnimateHeaderRef} className="flex flex-col  gap-2 justify-between">
+            <header
+              ref={autoAnimateHeaderRef}
+              className="flex flex-col  gap-2 justify-between"
+            >
               <input
                 ref={interactionUploader}
                 type="file"
@@ -874,17 +1016,31 @@ export const Interactions = () => {
                           >
                             {Icons.copy({ fill: "white", height: 18 })}
                           </button>
-                          <Tooltip anchorSelect="#inn-clone" opacity={1} place="left-end">
+                          <Tooltip
+                            anchorSelect="#inn-clone"
+                            opacity={1}
+                            place="left-end"
+                          >
                             Clone
                           </Tooltip>
 
                           <button
                             id="int-instance-btn"
-                            onClick={(ev) => createInstance(selectedInteractionId)}
+                            onClick={(ev) =>
+                              createInstance(selectedInteractionId)
+                            }
                           >
-                            {Icons.link({ fill: "white", strokWidth: 2.4, height: 19 })}{" "}
+                            {Icons.link({
+                              fill: "white",
+                              strokWidth: 2.4,
+                              height: 19,
+                            })}{" "}
                           </button>
-                          <Tooltip anchorSelect="#int-instance-btn" place="left-end" opacity={1}>
+                          <Tooltip
+                            anchorSelect="#int-instance-btn"
+                            place="left-end"
+                            opacity={1}
+                          >
                             Create Instance
                           </Tooltip>
 
@@ -895,9 +1051,18 @@ export const Interactions = () => {
                               interactionUploader.current.click();
                             }}
                           >
-                            {Icons.upload({ strokeColor: "white", strokWidth: 2.4, width: 18, height: 18 })}{" "}
+                            {Icons.upload({
+                              strokeColor: "white",
+                              strokWidth: 2.4,
+                              width: 18,
+                              height: 18,
+                            })}{" "}
                           </button>
-                          <Tooltip anchorSelect="#mt-upload-btn" place="left-end" opacity={1}>
+                          <Tooltip
+                            anchorSelect="#mt-upload-btn"
+                            place="left-end"
+                            opacity={1}
+                          >
                             Upload Interactions
                           </Tooltip>
                         </section>
@@ -935,84 +1100,111 @@ export const Interactions = () => {
                     </section>
                   )}
 
-                  {mainId && (
-                    <section className="relative flex gap-2 p-1 py-2 justify-between bg-surface-tertiary w-full rounded-lg">
-                      <FitTitle className="custom-font-size  text-text-primary rounded-md">
-                        Main ID : {mainId}
-                      </FitTitle>
-                      <OptionsButton>
-                        <section className="flex flex-col items-center gap-5">
-                          <button
-                            id="inn-copy"
-                            onClick={async (ev) => {
-                              addClickClass(ev.currentTarget, "click");
-                              await navigator.clipboard.writeText(mainId);
-                              toast.success(<ToastMsgInfo msg={`Interactions Id Copied Successfully`} />);
-                            }}
-                          >
-                            {Icons.copy({ fill: "white", height: 18 })}
-                          </button>
-                          <Tooltip anchorSelect="#inn-copy" opacity={1} place="left-end">
-                            Copy
-                          </Tooltip>
+                  <ShowIf condition={mainId}>
+                    {() => (
+                      <>
+                        <section className="relative flex gap-2 p-1 py-2 justify-between bg-surface-tertiary w-full rounded-lg">
+                          <FitTitle className="custom-font-size  text-text-primary rounded-md">
+                            Main ID : {mainId}
+                          </FitTitle>
+                          <OptionsButton>
+                            <section className="flex flex-col items-center gap-5">
+                              <button
+                                id="inn-copy"
+                                onClick={async (ev) => {
+                                  addClickClass(ev.currentTarget, "click");
+                                  await navigator.clipboard.writeText(mainId);
+                                  toast.success(
+                                    <ToastMsgInfo
+                                      msg={`Interactions Id Copied Successfully`}
+                                    />,
+                                  );
+                                }}
+                              >
+                                {Icons.copy({ fill: "white", height: 18 })}
+                              </button>
+                              <Tooltip
+                                anchorSelect="#inn-copy"
+                                opacity={1}
+                                place="left-end"
+                              >
+                                Copy
+                              </Tooltip>
 
-                          <button
-                            id="inn-delete-interactions"
-                            onClick={async (ev) => {
-                              addClickClass(ev.currentTarget, "click");
-                              await deleteInteractions();
-                            }}
-                          >
-                            {Icons.trash("white", undefined, undefined, 18)}
-                          </button>
-                          <Tooltip
-                            className="z-[1000]"
-                            anchorSelect="#inn-delete-interactions"
-                            opacity={1}
-                            place="left-end"
-                          >
-                            Delete Interactions
-                          </Tooltip>
+                              <button
+                                id="inn-delete-interactions"
+                                onClick={async (ev) => {
+                                  addClickClass(ev.currentTarget, "click");
+                                  await deleteInteractions();
+                                }}
+                              >
+                                {Icons.trash("white", undefined, undefined, 18)}
+                              </button>
+                              <Tooltip
+                                className="z-[1000]"
+                                anchorSelect="#inn-delete-interactions"
+                                opacity={1}
+                                place="left-end"
+                              >
+                                Delete Interactions
+                              </Tooltip>
 
-                          <button
-                            id="inn-upload-interactions"
-                            onClick={async (ev) => {
-                              addClickClass(ev.currentTarget, "click");
-                              interactionUploader.current.click();
-                            }}
-                          >
-                            {Icons.upload({ strokeColor: "white", strokeWidth: 2, width: 18, height: 18 })}
-                          </button>
-                          <Tooltip
-                            className="z-[1000]"
-                            anchorSelect="#inn-upload-interactions"
-                            opacity={1}
-                            place="left-end"
-                          >
-                            Upload Interactions
-                          </Tooltip>
+                              <button
+                                id="inn-upload-interactions"
+                                onClick={async (ev) => {
+                                  addClickClass(ev.currentTarget, "click");
+                                  interactionUploader.current.click();
+                                }}
+                              >
+                                {Icons.upload({
+                                  strokeColor: "white",
+                                  strokeWidth: 2,
+                                  width: 18,
+                                  height: 18,
+                                })}
+                              </button>
+                              <Tooltip
+                                className="z-[1000]"
+                                anchorSelect="#inn-upload-interactions"
+                                opacity={1}
+                                place="left-end"
+                              >
+                                Upload Interactions
+                              </Tooltip>
 
-                          <button
-                            id="inn-download-interactions"
-                            onClick={async (ev) => {
-                              addClickClass(ev.currentTarget, "click");
-                              await downloadInteractions();
-                            }}
-                          >
-                            {Icons.export("white", 2, 18, 18)}
-                          </button>
-                          <Tooltip
-                            className="z-[1000]"
-                            anchorSelect="#inn-download-interactions"
-                            opacity={1}
-                            place="left-end"
-                          >
-                            Download Interactions
-                          </Tooltip>
+                              <button
+                                id="inn-download-interactions"
+                                onClick={async (ev) => {
+                                  addClickClass(ev.currentTarget, "click");
+                                  await downloadInteractions();
+                                }}
+                              >
+                                {Icons.export("white", 2, 18, 18)}
+                              </button>
+                              <Tooltip
+                                className="z-[1000]"
+                                anchorSelect="#inn-download-interactions"
+                                opacity={1}
+                                place="left-end"
+                              >
+                                Download Interactions
+                              </Tooltip>
+                            </section>
+                          </OptionsButton>
                         </section>
-                      </OptionsButton>
-                    </section>
-                  )}
+
+                        <section className="flex items-center justify-between gap-2 p-2 bg-surface-tertiary rounded-lg">
+                          <h1 className="font-medium text-white ">Loop</h1>
+                          <SwitchButton
+                            defaultValue={isLoop}
+                            onSwitch={(value) => {
+                              makeInteractionsLoop(value);
+                            }}
+                          />
+                        </section>
+                      </>
+                    )}
+                  </ShowIf>
 
                   <section className="flex justify-between gap-2">
                     <Select
@@ -1025,11 +1217,16 @@ export const Interactions = () => {
                     />
                     <SmallButton
                       tooltipTitle="Paste Interaction"
-                      onClick={async () => pasteInteraction(await navigator.clipboard.readText())}
+                      onClick={async () =>
+                        pasteInteraction(await navigator.clipboard.readText())
+                      }
                     >
                       {Icons.paste({ fill: "white" })}
                     </SmallButton>
-                    <SmallButton tooltipTitle="Add Interaction" onClick={(ev) => addInteraction(eventName)}>
+                    <SmallButton
+                      tooltipTitle="Add Interaction"
+                      onClick={(ev) => addInteraction(eventName)}
+                    >
                       {Icons.plus("white")}
                     </SmallButton>
                   </section>
@@ -1040,21 +1237,23 @@ export const Interactions = () => {
               <MiniTitle>Interactions</MiniTitle>
             )}
 
-            <Accordion>
-              {Array.isArray(interactionsState) &&
-                interactionsState.map((interaction, i) => (
-                  <AccordionItem key={i} title={interaction.event}>
-                    <Interaction
-                      id={interactionsId}
-                      index={i}
-                      interactions={interactionsState}
-                      setInteractions={setInteractions}
-                      setInteractionsId={setInteractionsId}
-                      interaction={interaction}
-                    />
-                  </AccordionItem>
-                ))}
-            </Accordion>
+            <section className="flex flex-col gap-2 h-full max-h-full overflow-y-auto overflow-x-hidden hideScrollBar">
+              <Accordion>
+                {Array.isArray(interactionsState) &&
+                  interactionsState.map((interaction, i) => (
+                    <AccordionItem key={i} title={interaction.event}>
+                      <Interaction
+                        id={interactionsId}
+                        index={i}
+                        interactions={interactionsState}
+                        setInteractions={setInteractions}
+                        setInteractionsId={setInteractionsId}
+                        interaction={interaction}
+                      />
+                    </AccordionItem>
+                  ))}
+              </Accordion>
+            </section>
 
             {interactionsState.length > 2 && (
               <footer className="flex gap-2 justify-between">
@@ -1066,7 +1265,10 @@ export const Interactions = () => {
                   onItemClicked={(value) => addInteraction(value)}
                   onEnterPress={(value) => addInteraction(value)}
                 />
-                <SmallButton tooltipTitle="Add Interaction" onClick={(ev) => addInteraction(eventName)}>
+                <SmallButton
+                  tooltipTitle="Add Interaction"
+                  onClick={(ev) => addInteraction(eventName)}
+                >
                   {Icons.plus("white")}
                 </SmallButton>
               </footer>
@@ -1075,11 +1277,19 @@ export const Interactions = () => {
             {isInstance && !editeAsMain && (
               <section className="absolute left-0 top-[0] w-full h-full min-h-full backdrop-blur-md z-[1001] rounded-lg p-2">
                 <section className="sticky top-0 flex flex-col gap-3 items-center p-2 py-3 bg-surface-secondary rounded-lg">
-                  {Icons.info({ fill: "yellow", strokeColor: "yellow", width: 30, height: 30 })}
+                  {Icons.info({
+                    fill: "yellow",
+                    strokeColor: "yellow",
+                    width: 30,
+                    height: 30,
+                  })}
                   <p className="text-center text-text-primary font-semibold">
-                    You can’t edite instance , If you wanna to edite so you should edite as main
+                    You can’t edite instance , If you wanna to edite so you
+                    should edite as main
                   </p>
-                  <Button onClick={(ev) => setEditeAsMain(true)}>Edite As Main</Button>
+                  <Button onClick={(ev) => setEditeAsMain(true)}>
+                    Edite As Main
+                  </Button>
                 </section>
               </section>
             )}
@@ -1089,7 +1299,12 @@ export const Interactions = () => {
 
       <ShowIf condition={isWrapper}>
         <section className="flex flex-col gap-3 items-center justify-center p-2 py-3 bg-surface-tertiary my-2 aspect-square rounded-lg">
-          {Icons.info({ fill: "yellow", strokeColor: "yellow", width: 30, height: 30 })}
+          {Icons.info({
+            fill: "yellow",
+            strokeColor: "yellow",
+            width: 30,
+            height: 30,
+          })}
           <p className="text-center text-text-primary font-semibold">
             You can’t set interactions for wrapper
           </p>

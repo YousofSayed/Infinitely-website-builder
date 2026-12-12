@@ -51,6 +51,57 @@ export const useWpGet = (endpoint, params = {}) => {
   });
 };
 
+/**
+ * Context forwarded to the WordPress `get-shortcode` endpoint.
+ * `wp_template` pages store their real post ID in `wp_id`.
+ */
+export function getShortcodeRenderContext() {
+  const page = getWpPageConfig() || {};
+
+  return {
+    post_id: page.type === "wp_template" ? page.wp_id || page.id : page.id,
+    post_type: page.type || undefined,
+    save_state: page.save_state || "saved",
+  };
+}
+
+/**
+ * Shared React Query key for rendered shortcode HTML.
+ */
+export function wpRenderShortcodeQueryKey({
+  shortcode = "",
+  post_id,
+  post_type,
+  save_state = "saved",
+}) {
+  return [
+    "wp_render_shortcode",
+    getProjectId(),
+    shortcode,
+    post_id || null,
+    post_type || null,
+    save_state,
+  ];
+}
+
+/**
+ * Fetch the complete rendered shortcode response through the worker bridge.
+ */
+export function fetchWpRenderShortcode({
+  shortcode,
+  post_id,
+  post_type,
+  save_state = "saved",
+}) {
+  return callWorkerCommand(fetcherWorker, "wp_render_shortcode", {
+    projectId: getProjectId(),
+    shortcode,
+    post_id,
+    post_type,
+    save_state,
+  });
+}
+
 // ✅ ADD THIS NEW HOOK FOR PAGINATION
 export const useWpGetInfinite = (endpoint, options = {}) => {
   return useInfiniteQuery({
@@ -70,8 +121,8 @@ export const useWpGetInfinite = (endpoint, options = {}) => {
     initialPageParam: 1,
     // refetchOnMount: false,
     // Automatically disables if endpoint is empty (e.g. postType is "")
-    enabled: Boolean(endpoint) && isWordpress(),
     ...options,
+    enabled: Boolean(endpoint) && isWordpress(),
   });
 };
 
@@ -83,7 +134,7 @@ export const useGetInfMetaPostsOnly = () => {
         projectId: getProjectId(),
       }),
     enabled: isWordpress(),
-    refetchOnMount: false,
+    // refetchOnMount: false,
   });
 };
 
@@ -127,7 +178,7 @@ export const useWpTokens = () => {
       }),
     enabled: isWordpress(),
 
-    refetchOnMount: false,
+    // refetchOnMount: false,
   });
 };
 
@@ -171,7 +222,9 @@ export const useWpAuthors = (params = {}) => {
  * @param {import("@/helpers/types").WpPostsAllParams} params
  * @returns
  */
-export const useWpAllPosts = (params = {}) => {
+export const useWpAllPosts = (params = {
+  exclude: ["inf_symbols", "inf_blocks", "inf_template", "inf_motions"],
+}) => {
   return useQuery({
     queryKey: ["wp_all_posts", getProjectId(), params],
     queryFn: () =>

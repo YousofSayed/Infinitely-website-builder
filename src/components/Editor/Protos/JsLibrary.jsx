@@ -79,12 +79,13 @@ export const JsLibrary = ({
     if (
       allLibs.some(
         (lib) =>
-          lib.name == library.name ||
+          (lib.name == library.name ||
           lib.nameWithoutExt == library.nameWithoutExt ||
           lib.nameWithoutExt == library.name ||
           lib.name == library.nameWithoutExt ||
           lib.fileUrl == library.latest ||
-          lib.fileUrl == fileUrl,
+          lib.fileUrl == fileUrl) &&
+          lib.type == library.type
       )
     ) {
       toast.error(<ToastMsgInfo msg={`Library already installed`} />);
@@ -325,7 +326,7 @@ export const JsLibrary = ({
       key: "install-lib",
     },
   );
-
+  
   return (
     <>
       <section className="w-full mb-2 ">
@@ -432,7 +433,7 @@ export const JsLibrary = ({
                               setInstallData({
                                 ...installData,
                                 defer: !installData.defer,
-                                async: false,
+                                // async: false,
                               });
                             }}
                             className="w-5 h-5 text-blue-600 bg-surface-secondary border-slate-700  cursor-pointer rounded-lg"
@@ -448,7 +449,7 @@ export const JsLibrary = ({
                               setInstallData({
                                 ...installData,
                                 async: !installData.async,
-                                defer: false,
+                                // defer: false,
                               });
                             }}
                             className="w-5 h-5 text-blue-600 bg-surface-secondary border-slate-700  cursor-pointer rounded-lg"

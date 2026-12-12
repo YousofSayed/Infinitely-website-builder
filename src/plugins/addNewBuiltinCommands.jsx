@@ -2,9 +2,82 @@ import { select_page } from "@/constants/InfinitelyCommands";
 import { InfinitelyEvents } from "@/constants/infinitelyEvents";
 import { current_page_id } from "@/constants/shared";
 import { defineRoot, infinitelyCallback, toMB } from "@/helpers/bridge";
-import { killAllGsapMotions, runAllGsapMotions } from "@/helpers/customEvents";
+import {
+  changePageName,
+  killAllGsapMotions,
+  runAllGsapMotions,
+} from "@/helpers/customEvents";
+import { pageSwitchLoadOptions } from "@/helpers/editorLoad";
 import { getProjectData } from "@/helpers/functions";
 import { opfs } from "@/helpers/initOpfs";
+
+/**
+ * Override GrapesJS toolbar clone/delete commands.
+ *
+ * @param {import('grapesjs').Editor} editor
+ */
+export function overrideToolbarCommands(editor) {
+  // let busy = false;
+
+  // editor.Commands.add("tlb-clone", {
+  //   run(editor) {
+  //     if (busy) return;
+
+  //     const component = editor.getSelected();
+  //     if (!component || !component.parent()) return;
+
+  //     busy = true;
+
+  //     requestAnimationFrame(() => {
+  //       try {
+  //         // Recheck that the component still belongs to the editor.
+  //         const parent = component.parent();
+  //         if (!parent) return;
+
+  //         const index = component.index();
+  //         const clone = component.clone();
+
+  //         parent.append(clone, {
+  //           at: index + 1,
+  //           action: "clone-component",
+  //         });
+
+  //         editor.select(clone);
+  //       } finally {
+  //         busy = false;
+  //       }
+  //     });
+  //   },
+  // });
+
+  // editor.Commands.add("tlb-delete", {
+  //   run(editor) {
+  //     if (busy) return;
+
+  //     const component = editor.getSelected();
+  //     if (!component || !component.parent()) return;
+
+  //     busy = true;
+
+  //     requestAnimationFrame(() => {
+  //       try {
+  //         const parent = component.parent();
+  //         if (!parent) return;
+
+  //         component.remove({
+  //           action: "delete-component",
+  //         });
+
+  //         editor.select(parent);
+  //       } finally {
+  //         busy = false;
+  //       }
+  //     });
+  //   },
+  // });
+}
+
+
 
 /**
  *
@@ -21,6 +94,8 @@ export const addNewBuiltinCommands = (editor) => {
   });
   // const originalRemove = editor.Commands.get('remove');
 
+  // overrideToolbarCommands(editor);
+
   editor.Commands.add(select_page, async (editor, sender, options) => {
     const pageId = options.pageId;
     if (pageId == localStorage.getItem(current_page_id)) return;
@@ -31,26 +106,11 @@ export const addNewBuiltinCommands = (editor) => {
       );
       if (!confirmChange) return;
     }
-    editor.load();
-    // const fileSize = toMB(
-    //   (
-    //     await (
-    //       await opfs.getFile(defineRoot(`editor/pages/${pageId}.html`))
-    //     ).getOriginFile()
-    //   ).size
-    // );
-    // console.log(fileSize, fileSize > 0.1, "fileSize");
-    // window.dispatchEvent(new CustomEvent("clear:script"));
-    // infinitelyCallback(() => {
-    //   localStorage.setItem(current_page_id, pageId);
-    //   if (fileSize > 0.1) {
-    //     location.replace(location.href + `?page=${pageId}`);
-    //   } else {
-    //     editor.load();
-    //   }
-    // }, 10);
-    //  editor.store();
-    // location.replace(location.pathname)
+    // The command is the typed MCP/navigation entry point, so it must bind the
+    // target page before loading. Otherwise editor.load() reloads the old page.
+    localStorage.setItem(current_page_id, pageId);
+    window.dispatchEvent(changePageName({ pageName: pageId }));
+    editor.load(pageSwitchLoadOptions());
   });
 
   editor.Commands.add("toggle-preview", {
@@ -93,16 +153,35 @@ export const addNewBuiltinCommands = (editor) => {
   });
 
   editor.Commands.add("gsap:run-all", {
-    async run(editor) {
-      runAllGsapMotions((await getProjectData()).motions);
-      // console.log("isActive : ", isActive);
+    run() {
+      // Defer so the click/hover paints before any async/storage/event work.
+      requestAnimationFrame(() => {
+        setTimeout(async () => {
+          try {
+            const projectData = await getProjectData();
+            const motions = projectData?.motions || {};
+            runAllGsapMotions(motions);
+          } catch (err) {
+            console.error("[gsap] run-all command failed", err);
+          }
+        }, 0);
+      });
     },
   });
 
   editor.Commands.add("gsap:kill-all", {
-    async run(editor) {
-      killAllGsapMotions((await getProjectData()).motions);
-      // console.log("isActive : ", isActive);
+    run() {
+      requestAnimationFrame(() => {
+        setTimeout(async () => {
+          try {
+            const projectData = await getProjectData();
+            const motions = projectData?.motions || {};
+            killAllGsapMotions(motions);
+          } catch (err) {
+            console.error("[gsap] kill-all command failed", err);
+          }
+        }, 0);
+      });
     },
   });
 };

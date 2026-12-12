@@ -265,6 +265,9 @@ export const modalDataState = atom({
     JSXModal: <section></section>,
     width: "80%",
     height: "auto",
+    mcpId: "",
+    mcpTitle: "",
+    mcpCommand: "",
   },
 });
 
@@ -300,6 +303,10 @@ export const showComponentsInLeftPanelState = atom({
           wpConditionsBuilder: {
             show: false,
             title: "WordPress Conditions Builder",
+          },
+          wpCodeSnippetsBuilder: {
+            show: false,
+            title: "WordPress Code Snippets Builder",
           },
         },
       },

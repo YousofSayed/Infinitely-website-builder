@@ -10,6 +10,12 @@ import { ScrollableToolbar } from "@/components/Protos/ScrollableToolbar";
 import { FitTitle } from "@/components/Editor/Protos/FitTitle";
 import { useEditorMaybe } from "@grapesjs/react";
 import React, { useEffect, useRef, useState } from "react";
+
+const mcpChoiceKey = (value) =>
+  String(value ?? "")
+    .replace(/[^A-Za-z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 80) || "choice";
 import { useRecoilValue } from "recoil";
 
 /**
@@ -23,6 +29,7 @@ export const MultiChoice = ({
   dir,
   rotate = false,
   cssProp,
+  mcpControlId,
   choices,
   setChoice = (_) => {},
 }) => {
@@ -96,6 +103,14 @@ export const MultiChoice = ({
           <li
             title={choice}
             key={i}
+            data-mcp-control={
+              mcpControlId
+                ? `${mcpControlId}.option.${mcpChoiceKey(choice)}`
+                : undefined
+            }
+            data-mcp-option=""
+            data-mcp-value={choice}
+            data-mcp-label={choice}
             className={`group  
               
               ${

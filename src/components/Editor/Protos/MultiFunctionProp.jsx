@@ -14,7 +14,7 @@ import { useEditorMaybe } from "@grapesjs/react";
 import React, { memo, useEffect, useState } from "react";
 
 export const MultiFunctionProp = (
-  ({ cssProp, placeholder, keywords, units = {} }) => {
+  ({ cssProp, mcpControlId, placeholder, keywords, units = {} }) => {
     const editor = useEditorMaybe();
     const [filters, setFilters] = useState([]);
     const [filter, setFilter] = useState("");
@@ -112,6 +112,7 @@ export const MultiFunctionProp = (
       <section className=" flex flex-col  bg-surface-secondary rounded-lg">
         <section className="flex gap-2">
           <Select
+            data-mcp-control={mcpControlId ? `${mcpControlId}.select` : undefined}
             placeholder={placeholder}
             keywords={keywords}
             value={filter}
@@ -132,6 +133,7 @@ export const MultiFunctionProp = (
             }}
           />
           <SmallButton
+            data-mcp-control={mcpControlId ? `${mcpControlId}.add` : undefined}
             className="shrink-0 bg-surface-tertiary"
             title={placeholder}
             onClick={(ev) => {
@@ -180,6 +182,11 @@ export const MultiFunctionProp = (
                       {filterProp.name &&
                         filterProp.name.toLowerCase() == "url" ? (
                         <Textarea
+                          data-mcp-control={
+                            mcpControlId
+                              ? `${mcpControlId}.value.${filterProp.name}`
+                              : undefined
+                          }
                           className={`bg-surface-secondary w-full  ${!filterUnits[filterProp.name]
                               ? "rounded-lg"
                               : "rounded-tr-none  rounded-br-none"
@@ -192,6 +199,11 @@ export const MultiFunctionProp = (
                         />
                       ) : (
                         <Input
+                          data-mcp-control={
+                            mcpControlId
+                              ? `${mcpControlId}.value.${filterProp.name}`
+                              : undefined
+                          }
                           className={`bg-surface-secondary w-full  focus:border-none ${!filterUnits[filterProp.name]
                               ? "rounded-lg"
                               : "rounded-tr-none  rounded-br-none"

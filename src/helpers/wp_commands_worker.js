@@ -14,6 +14,7 @@ import {
   wp_get_single,
   wp_inf_render_components,
   wp_inf_render_components_tokens,
+  wp_render_shortcode,
   wp_inf_render_template,
   wp_inf_render_template_tokens,
   wp_read_files,
@@ -56,7 +57,8 @@ import {
   wp_get_all_categoires,
   wp_get_all_tags,
   wp_get_all_taxonomies,
-  wp_get_all_terms
+  wp_get_all_terms,
+  wp_snippets_request
 } from "@/Apps/wordpress/functions";
 import { writeFilesToOPFS } from "@/helpers/workerCommands";
 import { initMainAndGlobalFilesForWp } from "./bridge";
@@ -85,6 +87,7 @@ export const wpCommands = {
   wp_update_meta,
   wp_inf_render_components,
   wp_inf_render_components_tokens,
+  wp_render_shortcode,
   wp_inf_render_template,
   wp_inf_render_template_tokens,
   wp_update_option,
@@ -124,5 +127,6 @@ export const wpCommands = {
   wp_get_all_tags,
   wp_get_all_taxonomies,
   wp_get_all_terms,
+  wp_snippets_request,
   initMainAndGlobalFilesForWp,
 };

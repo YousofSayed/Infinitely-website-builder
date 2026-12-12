@@ -1,5 +1,54 @@
 import { isChrome } from "@/helpers/bridge";
 
+/**
+ * Extensions the builder uploads to WordPress that the bundled `mime` package
+ * does not know. The MIME values are mirrored by the compatibility plugin so
+ * WordPress stores the same `post_mime_type` on every host.
+ */
+export const CUSTOM_UPLOAD_MIMES = Object.freeze({
+  splinecode: "application/vnd.spline.scene",
+  spline: "application/vnd.spline.scene",
+  glb: "model/gltf-binary",
+  gltf: "model/gltf+json",
+  usdz: "model/vnd.usdz+zip",
+  woff: "font/woff",
+  woff2: "font/woff2",
+  ttf: "font/ttf",
+  otf: "font/otf",
+  eot: "application/vnd.ms-fontobject",
+});
+
+/**
+ * @param {string} fileName
+ * @returns {string} Known custom MIME type, or an empty string.
+ */
+export function getCustomUploadMimeType(fileName = "") {
+  const extension = String(fileName).split(".").pop()?.toLowerCase();
+  return (extension && CUSTOM_UPLOAD_MIMES[extension]) || "";
+}
+
+/**
+ * Normalizes MIME values before they reach FormData. A null File.type becomes
+ * the literal string "null" in Electron's manual multipart serializer, which
+ * some WordPress stacks reject.
+ *
+ * @param {string} fileName
+ * @param {string} [detectedType]
+ * @param {string} [fallback]
+ */
+export function getUploadMimeType(
+  fileName = "",
+  detectedType = "",
+  fallback = "application/octet-stream",
+) {
+  const custom = getCustomUploadMimeType(fileName);
+  if (custom) return custom;
+
+  const value = String(detectedType || "").trim().toLowerCase();
+  if (!value || value === "null" || value === "*/*") return fallback;
+  return value;
+}
+
 export const current_project_id = `currentProjectId`;
 export const gsap_animation_state = "gsap_animation_state";
 export const current_page_id = `currentPageId`;
@@ -72,30 +121,30 @@ export const heading_tags = ["h1", "h2", "h3", "h4", "h5", "h6"];
 export const text_tags = [
   ...heading_tags,
   "p",
-  "span",
-  "strong",
-  "em",
-  "b",
-  "i",
-  "small",
-  "mark",
-  "del",
-  "ins",
-  "sub",
-  "sup",
-  "code",
-  "kbd",
-  "samp",
-  "var",
-  "cite",
-  "q",
-  "abbr",
-  "dfn",
-  "time",
-  "address",
-  "blockquote",
-  "pre",
-  "article",
+  // "span",
+  // "strong",
+  // "em",
+  // "b",
+  // "i",
+  // "small",
+  // "mark",
+  // "del",
+  // "ins",
+  // "sub",
+  // "sup",
+  // "code",
+  // "kbd",
+  // "samp",
+  // "var",
+  // "cite",
+  // "q",
+  // "abbr",
+  // "dfn",
+  // "time",
+  // "address",
+  // "blockquote",
+  // "pre",
+  // "article",
 ];
 export const editorComponentProps = [
   "draggable",
@@ -130,11 +179,18 @@ export const LLM_PROVIDERS = [
   "openai",
   "google",
   "anthropic",
+  "openrouter",
   "groq",
   "ollama",
   "xai",
   "deepseek",
+  "nvidia",
+  "opencode",
+  "opencode-cli",
+  "cerebras",
 ];
+
+export const CANVAS_TRANSITION_DURATION = 350; //ms
 
 export const mainScripts = [
   "/scripts/infImport.js",
@@ -193,6 +249,58 @@ export const pVueScripts = [
 export const MAX_UPLOAD_SIZE = 250;
 export const MAX_FILE_SIZE = isChrome() ? 50 : 5;
 export const MAX_FILES_COUNT = 500;
+
+/**
+ * Spline scene files are versioned by schema. The old 1.10.27 viewer only
+ * understands schema 116, while current exported scenes use schema 136. Pin the
+ * exact viewer/runtime pair so exports are reproducible and cannot silently
+ * regress when Spline publishes a breaking release.
+ */
+export const SPLINE_VIEWER_VERSION = "2.0.218";
+export const SPLINE_VIEWER_CDN_URL = `https://cdn.spline.design/@splinetool/viewer@${SPLINE_VIEWER_VERSION}/build/spline-viewer.js`;
+
+/**
+ * True for saved media records that represent a viewer which must stay on its
+ * canonical CDN. Used to ignore stale locally uploaded copies in old projects.
+ */
+export function isExternalManagedScript(script = {}) {
+  const identity = `${script?.slug || ""} ${script?.name || ""} ${
+    script?.source_url || ""
+  } ${script?.fileUrl || ""}`.toLowerCase();
+
+  return (
+    identity.includes("spline-js.js") ||
+    identity.includes("@splinetool/viewer") ||
+    /(?:\s|^)spline-js(?:\s|$)/.test(identity)
+  );
+}
+
+/**
+ * Scripts marked `external` must never be downloaded into uploads/ or a static
+ * export. Spline's viewer dynamically imports sibling chunks (`process.js`,
+ * etc.) relative to its own URL, so self-hosting only the entry file breaks it.
+ */
+export function getExternalWpScriptConfigs({ projectSetting = {} } = {}) {
+  const now = new Date().toISOString();
+
+  return buildWpScripts({ projectSetting })
+    .filter((script) => script.external && script.condition !== false)
+    .map((script) => ({
+      source_url: script.localUrl,
+      fileUrl: script.localUrl,
+      link: script.localUrl,
+      date: now,
+      id: null,
+      modified: now,
+      slug: String(script.name || "")
+        .replaceAll(".", "-")
+        .toLowerCase(),
+      title: script.name,
+      caption: script.caption || script.name,
+      isCDN: true,
+      attributes: script.attributes || {},
+    }));
+}
 
 export const loading_project_msg = `Loading project please wait...`;
 export const project_successfully_build_msg = `Project built successfully`;
@@ -395,7 +503,7 @@ export const makeCPTTemplates = (postTypes = []) =>
 //         {
 //           name: "spline.js",
 //           localUrl:
-//             "https://unpkg.com/@splinetool/viewer@1.10.27/build/spline-viewer.js",
+//             "https://cdn.spline.design/@splinetool/viewer@2.0.218/build/spline-viewer.js",
 //         },
 //       ]
 //       : []),
@@ -498,7 +606,7 @@ export const makeCPTTemplates = (postTypes = []) =>
 //     // {
 //     //   name: "spline.js",
 //     //   localUrl:
-//     //     "https://unpkg.com/@splinetool/viewer@1.10.27/build/spline-viewer.js",
+//     //     "https://cdn.spline.design/@splinetool/viewer@2.0.218/build/spline-viewer.js",
 //     //   condition: projectSetting.enable_spline_viewer,
 //     // },
 //     {
@@ -575,7 +683,7 @@ export const makeCPTTemplates = (postTypes = []) =>
 //     //   name: "spline.js",
 //     //   localUrl:
 //     //   // "https://cdn.jsdelivr.net/npm/@splinetool/viewer@1.12.56/build/spline-viewer.min.js"
-//     //     "https://unpkg.com/@splinetool/viewer@1.10.27/build/spline-viewer.js",
+//     //     "https://cdn.spline.design/@splinetool/viewer@2.0.218/build/spline-viewer.js",
 //     //   condition: projectSetting.enable_spline_viewer,
 //     //   attributes: {
 //     //     type: "module"
@@ -640,9 +748,10 @@ export const SCRIPT_DEFINITIONS = [
 
   {
     name: "spline.js",
-    localUrl:
-      "https://unpkg.com/@splinetool/viewer@1.10.27/build/spline-viewer.js",
+    localUrl: SPLINE_VIEWER_CDN_URL,
     condition: (settings) => settings.enable_spline_viewer,
+    external: true,
+    caption: "spline js for 3d",
     attributes: {
       type: "module",
     },
@@ -665,6 +774,14 @@ export const SCRIPT_DEFINITIONS = [
     localUrl: "/scripts/splitText.min.js",
     condition: (settings) => !settings.disable_gsap_splitText,
   },
+
+  {
+    name: "initGsap.js",
+    localUrl: "/scripts/initGsap.js",
+    condition: (settings) => !settings.disable_gsap_splitText,
+    is_dev: false,
+  },
+
   // {
   //   name:'auto-animate.js',
   //   localUrl: 'https://cdnjs.cloudflare.com/ajax/libs/auto-animate/0.10.0/index.min.js', //'/scripts/auto-animate.js',
@@ -710,19 +827,23 @@ export const SCRIPT_DEFINITIONS = [
     condition: (settings) => !settings.disable_petite_vue,
   },
 
-  // {
-  //   name: "petite-router.js",
-  //   localUrl: `/scripts/petite-router.js`,
+  //  {
+  //   name: "initPVue.js",
+  //   localUrl: "/scripts/initPVue.js",
   //   condition: (settings) => !settings.disable_petite_vue,
+  //   is_dev: false,
   // },
 
-  {
+];
+
+
+export const SCRIPT_DEFINITIONS_FOR_BUILD_AND_PREVIEW = [
+   {
     name: "initPVue.js",
     localUrl: "/scripts/initPVue.js",
     condition: (settings) => !settings.disable_petite_vue,
-    is_dev: false,
   },
-];
+]
 
 export const DEV_SCRIPT_DEFINITIONS = [
   // {
@@ -760,6 +881,20 @@ export const DEV_SCRIPT_DEFINITIONS_EXCLUDES_IN_EDITOR_FOR_HEADER = [
   //   // condition: (settings) => !settings.disable_will_change_in_editor,
   // },
 ];
+
+export const DEV_PREVIEW_SCRIPT_DEFINITIONS_BEFORE_HEADER_FOR_ALL = [
+  {
+    name: "logsHandler.js",
+    localUrl: "/scripts/logsHandler.js?source=preview",
+  },
+  {
+    name: "iframeLogs.js",
+    localUrl: "/scripts/iframeLogs.js?source=preview",
+    attributes: {
+      type: "module",
+    }
+  },
+]
 
 export const DEV_PREVIEW_SCRIPT_DEFINITIONS = [
   // {
@@ -814,14 +949,14 @@ const filterScriptsByCondition = (scripts, projectSetting) => {
 /**
  * Helper to apply inserts to scripts array
  */
-const applyInserts = (scripts, inserts) => {
+const applyInserts = (scripts, inserts , includeBuildAndPreview = true) => {
   const result = [...scripts];
 
   inserts.forEach(({ index, useLastIndex, item }) => {
     result.splice(useLastIndex ? result.length : index, 0, item);
   });
 
-  return result;
+  return includeBuildAndPreview ?  result.concat(SCRIPT_DEFINITIONS_FOR_BUILD_AND_PREVIEW) : result;
 };
 
 /**
@@ -830,6 +965,7 @@ const applyInserts = (scripts, inserts) => {
  *  disablePvue: boolean,
  *  disableGsapCore: boolean,
  *  disableGsapScrollTrigger: boolean,
+ * includeBuildAndPreview: boolean
  *  inserts: {
  *    index: number,
  *    useLastIndex?: boolean,
@@ -844,12 +980,12 @@ const applyInserts = (scripts, inserts) => {
  *
  * @returns {{name: string, localUrl: string, buildUrl?: string}[]}
  */
-export const buildScripts = ({ projectSetting = {}, inserts = [] }) => {
+export const buildScripts = ({ projectSetting = {}, inserts = []  , includeBuildAndPreview = true}) => {
   // Filter scripts based on conditions
   let scripts = filterScriptsByCondition(SCRIPT_DEFINITIONS, projectSetting);
 
   // Apply inserts
-  scripts = applyInserts(scripts, inserts);
+  scripts = applyInserts(scripts, inserts , includeBuildAndPreview);
 
   return scripts;
 };
@@ -887,7 +1023,7 @@ export const buildWpScripts = ({ projectSetting = {}, inserts = [] }) => {
   }));
 
   // Apply inserts
-  scripts = applyInserts(scripts, inserts);
+  scripts = applyInserts(scripts, inserts );
 
   return scripts;
 };
@@ -925,7 +1061,7 @@ export const buildWpStyles = ({ projectSetting = {}, inserts = [] }) => {
   }));
 
   // Apply inserts
-  scripts = applyInserts(scripts, inserts);
+  scripts = applyInserts(scripts, inserts , false);
 
   return scripts;
 };
@@ -959,7 +1095,7 @@ export const buildWpHeaderScripts = ({ projectSetting = {}, inserts = [] }) => {
   // scripts = filterScriptsByCondition(SCRIPT_DEFINITIONS, projectSetting);
 
   // Apply inserts
-  scripts = applyInserts(scripts, inserts);
+  scripts = applyInserts(scripts, inserts , false);
 
   return scripts;
 };

@@ -19,6 +19,7 @@ export const runGsapMotionTool = (editor) => {
     editor,
     commandName: `run:play-gsap-motion`,
     forAll: true,
+    id : `run-motion-tool`,
     cond:  ()=>{
       const attrs = editor.getSelected().getAttributes()
       return Boolean(attrs[motionId] || attrs[mainMotionId])

@@ -1,15 +1,7 @@
-import {
-  httpGetterMethods,
-  httpSetterMethods,
-} from "@/constants/hsValues";
+import { httpGetterMethods, httpSetterMethods } from "@/constants/hsValues";
 import { current_project_id } from "@/constants/shared";
 import { restModelsVarsState, varsState } from "@/helpers/atoms";
-import {
-  addClickClass,
-  parse,
-  stringify,
-  uniqueID,
-} from "@/helpers/cocktail";
+import { addClickClass, parse, stringify, uniqueID } from "@/helpers/cocktail";
 import { db } from "@/helpers/db";
 import { downloadFile, getProjectData } from "@/helpers/functions";
 import { Icons } from "@/components/Icons/Icons";
@@ -25,14 +17,16 @@ import { ToastMsgInfo } from "@/components/Editor/Protos/ToastMsgInfo";
 import { useAutoAnimate } from "@formkit/auto-animate/react";
 import { useEditorMaybe } from "@grapesjs/react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { isPlainObject, uniqueId } from "lodash";
+import { cloneDeep, isPlainObject, uniqueId } from "lodash";
 import React, { memo, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import { useRecoilState, useRecoilValue, useSetRecoilState } from "recoil";
+import { ShowIf } from "@/components/ShowIf";
+import { useBusyCallback } from "@/hooks/useBusyCallback";
 
-// 
-// 
-// 
+//
+//
+//
 
 // setTimeout(() => {
 //   SyntaxHighlighter.registerLanguage("json", json);
@@ -74,6 +68,19 @@ export const RestAPIModels = memo(() => {
     // await fetchResponse(newRestModels);
   };
 
+  // MCP edits the Monaco model, then persists through the modal's own store
+  // path. It never treats the response editor as a generic project file.
+  const saveResponseFromMcp = async (value) => {
+    if (!Array.isArray(restModels) || !restModels[currentViewModel.index]) {
+      throw new Error("No REST API model is selected.");
+    }
+    const next = restModels.map((model, index) =>
+      index === currentViewModel.index ? { ...model, response: value } : model,
+    );
+    await setRestModels(next);
+    return { modelId: restModels[currentViewModel.index].id ?? null };
+  };
+
   const [vars, setVars] = useRecoilState(varsState);
   const [animatRef] = useAutoAnimate();
   const [animatContentRef] = useAutoAnimate();
@@ -83,7 +90,7 @@ export const RestAPIModels = memo(() => {
     url: "",
     headers: {},
     body: {},
-    respones: "",
+    response: "",
     varName: "",
     id: uniqueId(`rest-api-id-${uniqueID()}-`),
   };
@@ -119,102 +126,166 @@ export const RestAPIModels = memo(() => {
     setRestModels(newArr);
   };
 
-  const fetchResponse = async (newRestModels) => {
-    if (!navigator.onLine) {
-      toast.warn(<ToastMsgInfo msg={`You are offline!`} />);
-      return;
-    }
-    const clone = structuredClone(newRestModels || restModels);
-    if (!clone || !clone.length) return;
-    let isAnythingChanged = false;
-    const newArr = await Promise.all(
-      clone.map(async (model, i) => {
-        if (model.response || !model.url || !model.method) return model;
-        const res = await fetch(model.url, {
-          method: model.method,
-          headers: Object.keys(model.headers || {}).length
-            ? model.headers
-            : undefined,
-          body: Object.keys(model.body || {}).length ? model.body : undefined,
-        });
-
-        try {
-          const resData = await res.json();
-          console.log("ress : ", resData);
-          // if (Array.isArray(resData)) {
-          //   toast.error(<ToastMsgInfo msg={"Response Is Not Object"} />);
-          //   const newArr = clone.filter((md, nI) => nI != i);
-          //   setRestModels(newArr);
-          //   return;
-          // }
-          model.response = JSON.stringify(resData);
-          isAnythingChanged = true;
-        } catch (error) {
-          toast.error(
-            <ToastMsgInfo
-              msg={"Error Fetch Response "}
-              onClick={(ev) => {
-                editor.runCommand("close:custom:modal");
-                editor.runCommand("open:error:modal", {
-                  errMsg: "Error Fetch Response ",
-                  content: error.message,
-                });
-              }}
-            />
-          );
+  const [fetchResponse, { isLoading: isFetchingResponse }] = useBusyCallback(
+    async (newRestModels) => {
+      const tid = toast.loading(<ToastMsgInfo msg={`Fetching response...`} />);
+      try {
+        if (!navigator.onLine) {
+          toast.warn(<ToastMsgInfo msg={`You are offline!`} />);
+          return;
         }
-        return model;
-      })
-    );
+        const clone = structuredClone(newRestModels || restModels);
+        if (!clone || !clone.length) {
+          toast.dismiss(tid);
+          return;
+        }
+        let isAnythingChanged = false;
 
-    isAnythingChanged && (await setRestModels(newArr));
-    !isAnythingChanged &&
-      restModels.length != newRestModels &&
-      (await setRestModels(newArr));
-  };
+        const newArr = await Promise.all(
+          clone
+            .map(async (model, i) => {
+              if (model.response || !model.url || !model.method) return model;
+              console.log("headers :", model.headers, "body  :", model.body, {
+                method: model.method,
+                headers: Object.keys(model.headers || {}).length
+                  ? model.headers
+                  : undefined,
+                body: Object.keys(model.body || {}).length
+                  ? model.body
+                  : undefined,
+              });
 
-  const uploadModel = async (ev) => {
-    /**
-     * @type {File}
-     */
-    const file = ev.target.files[0];
-    if (!file) return;
-    const fileAsText = await file.text();
-    /**
-     * @type {import('@/helpers/types').RestAPIModel}
-     */
-    const fileAsJson = JSON.parse(fileAsText);
-    console.log("file as json : ", fileAsJson);
+              const handleKeys = (obj = {}) =>
+                Object.fromEntries(
+                  Object.entries(obj).map(([key, value]) => [
+                    key.trim(),
+                    value.toString(),
+                  ]),
+                );
 
-    if (fileAsJson.type != "rest-model") {
-      toast.error(<ToastMsgInfo msg={`Invalid Rest API Model`} />);
+              const res = await fetch(model.url, {
+                method: model.method,
+                headers: Object.keys(model.headers || {}).length
+                  ? handleKeys(model.headers)
+                  : undefined,
+                body: Object.keys(model.body || {}).length
+                  ? handleKeys(model.body)
+                  : undefined,
+              });
+
+              let isError = false;
+
+              try {
+                const resData = await res.json();
+                console.log("ress : ", resData);
+                // if (Array.isArray(resData)) {
+                //   toast.error(<ToastMsgInfo msg={"Response Is Not Object"} />);
+                //   const newArr = clone.filter((md, nI) => nI != i);
+                //   setRestModels(newArr);
+                //   return;
+                // }
+                if (res.status !== 200) {
+                  isError = true;
+                  throw new Error(
+                    `res.statusText : ${res.statusText} \n res.status : ${res.status} \n response : ${JSON.stringify(resData)}`,
+                  );
+                }
+                model.response = JSON.stringify(resData);
+                isAnythingChanged = true;
+              } catch (error) {
+                toast.error(
+                  <ToastMsgInfo
+                    msg={error.message || "Error Fetch Response "}
+                    onClick={(ev) => {
+                      editor.runCommand("close:custom:modal");
+                      editor.runCommand("open:error:modal", {
+                        errMsg: "Error Fetch Response ",
+                        content: error.message,
+                      });
+                    }}
+                  />,
+                );
+              }
+              // return isError ? model : null;
+              return model;
+            })
+            .filter(Boolean),
+        );
+
+        isAnythingChanged && (await setRestModels(newArr));
+        !isAnythingChanged &&
+          restModels.length != newRestModels &&
+          (await setRestModels(newArr));
+
+        toast.dismiss(tid);
+      } catch (error) {
+        console.error(error);
+
+        toast.dismiss(tid);
+        toast.error(<ToastMsgInfo msg={`Faild to fetch response 😩`} />);
+      } finally {
+        toast.dismiss(tid);
+      }
+    },
+  );
+
+  const [uploadModel, { isLoading: isUploading }] = useBusyCallback(
+    async (ev) => {
+      /**
+       * @type {File}
+       */
+      const file = ev.target.files[0];
+      if (!file) return;
+      const fileAsText = await file.text();
+      /**
+       * @type {import('@/helpers/types').RestAPIModel}
+       */
+      const fileAsJson = JSON.parse(fileAsText);
+      console.log("file as json : ", fileAsJson);
+
+      if (fileAsJson.type != "rest-model") {
+        toast.error(<ToastMsgInfo msg={`Invalid Rest API Model`} />);
+        ev.target.value = "";
+        return;
+      }
+
+      console.log("file as json : ", fileAsJson);
+
+      await fetchResponse([
+        ...restModels,
+        {
+          ...fileAsJson,
+          response: isPlainObject(fileAsJson.response)
+            ? stringify(fileAsJson.response)
+            : fileAsJson.response,
+        },
+      ]);
+
       ev.target.value = "";
-      return;
-    }
+      // setRestModels([
+      //   ...restModels,
+      //   {
+      //     ...fileAsJson,
+      //     response: isPlainObject(fileAsJson.response)
+      //       ? stringify(fileAsJson.response)
+      //       : fileAsJson.response,
+      //   },
+      // ]);
+    },
+  );
 
-    console.log("file as json : ", fileAsJson);
+  const isDisabled = isFetchingResponse || isUploading;
 
-    await fetchResponse([
-      ...restModels,
-      {
-        ...fileAsJson,
-        response: isPlainObject(fileAsJson.response)
-          ? stringify(fileAsJson.response)
-          : fileAsJson.response,
+  useEffect(() => {
+    if (!restModels) return;
+    setCurrentViewModel((old) => ({
+      ...old,
+      model: {
+        ...old.model,
+        ...restModels[old.index],
       },
-    ]);
-
-    ev.target.value = "";
-    // setRestModels([
-    //   ...restModels,
-    //   {
-    //     ...fileAsJson,
-    //     response: isPlainObject(fileAsJson.response)
-    //       ? stringify(fileAsJson.response)
-    //       : fileAsJson.response,
-    //   },
-    // ]);
-  };
+    }));
+  }, [restModels]);
 
   useEffect(() => {
     if (!editor) return;
@@ -293,6 +364,7 @@ export const RestAPIModels = memo(() => {
                 }}
               />
               <Button
+                disabled={isDisabled}
                 title="create model"
                 onClick={(ev) => {
                   addModel();
@@ -302,6 +374,7 @@ export const RestAPIModels = memo(() => {
               </Button>
 
               <Button
+                disabled={isDisabled}
                 onClick={() => {
                   fileUploader.current.click();
                 }}
@@ -318,29 +391,42 @@ export const RestAPIModels = memo(() => {
             </section>
           </section>
 
+          <ShowIf condition={modleData.method}>
+            <section className=" rounded-lg flex flex-col gap-2 bg-surface-tertiary  ">
+              <MiniTitle>Headers</MiniTitle>
+              <ObjectInput
+                title="Headers"
+                obj={modleData.headers}
+                isRelative={true}
+                onAddClick={(ev, key, value) => {
+                  if (!key?.trim?.() || !value?.trim?.()) {
+                    toast.warn(
+                      <ToastMsgInfo msg={`Key and Value are required`} />,
+                    );
+                    return;
+                  }
+
+                  setModelData((old) => ({
+                    ...old,
+                    headers: {
+                      ...old.headers,
+                      [key?.trim?.()]: value?.trim?.(),
+                    },
+                  }));
+                }}
+                onDelete={(ev, key, value) => {
+                  const clone = structuredClone(modleData);
+                  delete clone.headers[key];
+                  setModelData(clone);
+                }}
+              />
+            </section>
+          </ShowIf>
+
           {httpSetterMethods.findIndex(
-            (value) => value.toLowerCase() == modleData.method.toLowerCase()
+            (value) => value.toLowerCase() == modleData.method.toLowerCase(),
           ) != -1 ? (
             <>
-              <section className=" rounded-lg flex flex-col gap-2 bg-surface-tertiary p-2 ">
-                <MiniTitle>Headers</MiniTitle>
-                <ObjectInput
-                  obj={modleData.headers}
-                  isRelative={true}
-                  onAddClick={(ev, key, value) => {
-                    setModelData((old) => ({
-                      ...old,
-                      headers: { ...old.headers, [key]: value },
-                    }));
-                  }}
-                  onDelete={(ev, key, value) => {
-                    const clone = structuredClone(modleData);
-                    delete clone.headers[key];
-                    setModelData(clone);
-                  }}
-                />
-              </section>
-
               <section className=" rounded-lg flex flex-col gap-2 bg-surface-tertiary p-2">
                 <MiniTitle>Body</MiniTitle>
                 <ObjectInput
@@ -406,7 +492,7 @@ export const RestAPIModels = memo(() => {
                 >
                   {Icons.arrow()}
                 </span>
-                <FitTitle className="h-full">
+                <FitTitle className="h-full flex items-center">
                   {currentViewModel.model.name}
                 </FitTitle>
               </section>
@@ -414,6 +500,23 @@ export const RestAPIModels = memo(() => {
               <MiniTitle>Rest Model Details</MiniTitle>
 
               <section className="flex gap-3 items-center bg-surface-tertiary rounded-lg">
+                <SmallButton
+                  onClick={async () => {
+                    await fetchResponse(
+                      cloneDeep(restModels).map((model, i) => {
+                        if (i == currentViewModel.index) {
+                          model.response = "";
+                        }
+                        return model;
+                      }),
+                    );
+                  }}
+                  className="h-[30px] w-[30px!important] [&:hover_path]:stroke-white hover:bg-[crimson]"
+                  title="refresh"
+                >
+                  {Icons.refresh({ width: 19, height: 19 })}
+                </SmallButton>
+
                 <SmallButton
                   onClick={() => {
                     deleteModel(currentViewModel.index);
@@ -428,6 +531,7 @@ export const RestAPIModels = memo(() => {
                 >
                   {Icons.trash(undefined, undefined, 19, 19)}
                 </SmallButton>
+
                 <SmallButton
                   onClick={() => {
                     downloadFile({
@@ -438,7 +542,7 @@ export const RestAPIModels = memo(() => {
                           response: parse(currentViewModel.model.response),
                           type: "rest-model",
                         },
-                        2
+                        2,
                       )}`,
                       mimeType: "application/json",
                     });
@@ -494,6 +598,9 @@ export const RestAPIModels = memo(() => {
               </SyntaxHighlighter> */}
 
               <CodeEditor
+                mcpEditorId="restApiModels.response"
+                mcpEditorLabel="REST API model response"
+                mcpEditorSave={saveResponseFromMcp}
                 props={{
                   height: "100%",
                   width: "100%",
@@ -502,7 +609,7 @@ export const RestAPIModels = memo(() => {
                       isPlainObject(currentViewModel.model.response)
                         ? currentViewModel.model.response
                         : parse(currentViewModel.model.response) || "",
-                      2
+                      2,
                     ) || "",
                   language: "json",
                   // theme:''

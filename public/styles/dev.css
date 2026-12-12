@@ -5,16 +5,31 @@
   contain: layout , paint , size , style , content ;
  } */
 
-img,
+/* img,
 video {
   will-change: auto !important;
+} */
+
+:root {
+  --main-color: #2563eb;
 }
 
 /* video:not([controls]) {
 all: unset ;
 } */
+
+[outline-me] {
+  outline: var(--main-color) dotted 2px !important;
+  outline-offset: -2px !important;
+}
+
 @layer base {
-   html {
+  body,
+  [data-gjs-type="wrapper"] * {
+    contain: style;
+  }
+
+  html {
     cursor: url("/brands/infinitely/mainCursor.png"), auto;
   }
 
@@ -22,27 +37,75 @@ all: unset ;
     transform: translateZ(0);
     backface-visibility: hidden;
   }
-  
+
   body {
     background-color: white;
+    /* width: 100%;
+    height: fit-content;
+    max-height: fit-content; */
   }
 
- 
+  [data-gjs-type="wrapper"] {
+    max-height: 100%;
+    height: 100vh;
+    overflow: auto;
+  }
+
+  infinitely-svg {
+    /* display: inline-block; */
+    width: fit-content;
+    height: fit-content;
+  }
+
+  infinitely-svg svg {
+    pointer-events: none;
+    width: 100%;
+    height: 100%;
+  }
 }
 
 .preventWhenScroll,
 .preventWhenScroll * {
   transition: none !important;
+  /* NOTE 1: never touch `outline` here - it would erase the editor's blue
+     selection border and the hover highlight while the user scrolls.
+     NOTE 2: `animation: none` is NOT used on purpose. Removing the
+     animation resets the element to its base transform, so every animated
+     element JUMPED when the class was added/removed (a visible glitch in
+     the 3D sections) and the whole section had to be repainted.
+     `animation-play-state: paused` freezes the animation at the CURRENT
+     frame: no jump, no repaint, and the scroll stays smooth. */
   animation-play-state: paused !important;
-  animation: none !important;
-  outline: none !important;
-  outline-offset: 0 !important;
 }
+
+/* -------------------------------------------------------------------------- */
+/* Canvas-side compositing.
+   These rules must live INSIDE the canvas frame (this file is editor-only and
+   loaded into the canvas). The equivalent rules in the parent app stylesheet
+   never reached the iframe, so heavy blurred / animated elements were
+   re-rasterized on every scroll frame - that was the "3D section scroll lag". */
+/* [class*="blur-"] {
+  will-change: transform;
+}
+
+[motion-id],
+[motion-instance-id] {
+  will-change: transform, opacity;
+} */
 
 [inf-symbol-id].gjs-selected,
 [inf-symbol-id] *.gjs-selected {
-  outline: 2px solid #eb2588 !important;
+  outline: 3px solid #eb2588 !important;
   /* outline-offset: 2; */
+}
+
+.gjs-selected:not([inf-symbol-id], [inf-symbol-id] *) {
+  outline: 3px solid #2563eb !important;
+}
+
+.gjs-selected {
+  outline-offset: -3px !important;
+  transition: outline 0s ease !important;
 }
 
 [inf-symbol-id].gjs-hovered,
@@ -51,38 +114,36 @@ all: unset ;
   /* outline: 2px solid #eb2588 !important; */
 }
 
-[data-gjs-type="media"] {
-  width: fit-content;
-  height: fit-content;
-  display: block;
-}
-
-[data-gjs-type="media"] > * {
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  /* max-width: 100% !important; */
-  display: block;
-  pointer-events: none;
-}
-
-infinitely-svg {
-  display: inline-block;
-  width: fit-content;
-  height: fit-content;
-}
-
-infinitely-svg svg {
-  pointer-events: none;
-  width: 100%;
-  height: 100%;
-}
-
 .screenshot-mode * {
   animation: none !important;
   /* transition: none !important; */
   /* filter: none !important; */
+}
+
+body.hide-while-zoom [data-gjs-type="wrapper"] > * {
+  /* visibility: hidden !important; */
+  display: none !important;
+  contain: layout style paint size content !important;
+  transform: translateZ(0) !important;
+  will-change: transform !important;
+}
+
+/* .gjs-dashed {
+  outline: none !important;
+}
+
+.gjs-dashed *[data-gjs-highlightable] {
+  outline: none !important;
+  outline-offset: unset !important;
+}
+
+.gjs-dashed *[data-gjs-highlightable] {
+  outline: none !important;
+  outline-offset: unset !important;
+} */
+
+[hide="true"] {
+  display: none !important;
 }
 
 @layer base {
@@ -105,16 +166,17 @@ infinitely-svg svg {
     align-items: center;
   }
 
-  .drop {
+  .drop:not(.no-drop) {
     background-color: #eee;
     min-height: 70px;
     height: 70px;
     position: relative;
     color: black;
     font-weight: bold;
+    /* display: inline-block; */
   }
 
-  .drop::before {
+  .drop:not(.no-drop)::before {
     content: "Drop Here";
     position: absolute;
     width: fit-content;
@@ -128,12 +190,36 @@ infinitely-svg svg {
     font-weight: bold !important;
   }
 
-  swiper-slide.drop {
+  swiper-container.drop:not(.no-drop) {
+    height: 100%;
+    display: block;
+  }
+
+  swiper-slide.drop:not(.no-drop) {
     height: 500px;
   }
-}
-[hide="true"] {
-  display: none !important;
+
+  /* RTL horizontal flex layout */
+  /* [data-gjs-type="wrapper"][dir="rtl"] * {
+    direction: ltr;
+    flex-direction: row-reverse;
+  } */
+
+  [data-gjs-type="media"] {
+    width: fit-content;
+    height: fit-content;
+    display: block;
+  }
+
+  [data-gjs-type="media"] > * {
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    /* max-width: 100% !important; */
+    display: block;
+    pointer-events: none;
+  }
 }
 
 .min-h-60 {

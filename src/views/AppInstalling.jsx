@@ -36,20 +36,20 @@ export const AppInstalling = () => {
 
   return (
     <section className="fixed h-full w-full bg-surface-secondary flex justify-center items-center">
-      <dialog
+      <div
         ref={animatedRef}
-        className="p-2 overflow-hidden rounded-lg bg-surface-tertiary flex justify-center items-center gap-3 w-[300px] sm:w-[450px]"
+        className="p-3 overflow-hidden  rounded-lg bg-surface-tertiary flex justify-center items-center gap-3 w-[300px] sm:w-[450px] "
       >
         <h1
           key={state}
-          className="text-text-primary font-bold text-4xl shrink-0  animate-pulse capitalize"
+          className="text-text-primary font-bold text-3xl! shrink-0  animate-pulse capitalize"
         >
           {state}
         </h1>
         {/* <section className="flex-grow-0">
           <Loader width={30} height={30} />
         </section> */}
-      </dialog>
+      </div>
     </section>
   );
 };

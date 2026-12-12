@@ -48,7 +48,21 @@ const EMPTY_FILES = [];
 
 const defaultCallback = () => {};
 
-const defaultOnSelect = (files = null) => {};
+const defaultOnSelect = (files = null , isSelected) => {};
+
+const assetMatchesExt = (asset = {}, ext = "") => {
+  if (!ext) return true;
+
+  const fileName = String(
+    asset?.source_url || asset?.url || asset?.fileUrl || asset?.slug || "",
+  ).toLowerCase();
+  const extensions = Array.isArray(ext) ? ext : [ext];
+
+  return extensions.some((value) => {
+    const normalized = String(value || "").toLowerCase().replace(/^\./, "");
+    return normalized && fileName.endsWith(normalized);
+  });
+};
 
 /**
  * Isolated media popover component.
@@ -97,7 +111,9 @@ const MediaPopoverContent = memo(
           return;
         }
 
-        setMediaForPopover(files);
+        setMediaForPopover(
+          ext ? files.filter((file) => assetMatchesExt(file, ext)) : files,
+        );
       },
     });
 
@@ -224,13 +240,13 @@ const MediaPopoverContent = memo(
 
                       if (checked && !isSelected) {
                         const newSelected = [...checkedFiles, asset];
-                        onSelect(newSelected);
+                        onSelect(newSelected , true);
                         setCheckedFiles(newSelected);
                       } else if ((checked && isSelected) || !checked) {
                         const newSelected = checkedFiles.filter(
                           (item) => item.id !== asset.id,
                         );
-                        onSelect(newSelected);
+                        onSelect(newSelected , false);
                         setCheckedFiles(newSelected);
                       }
                     }}
@@ -316,8 +332,8 @@ export const ChooseFile = ({
     callbackRef.current?.(asset, url);
   }, []);
 
-  const stableOnSelect = useCallback((files) => {
-    onSelectRef.current?.(files);
+  const stableOnSelect = useCallback((files , isSelected) => {
+    onSelectRef.current?.(files , isSelected);
   }, []);
 
   const handleMediaListChange = useCallback((files) => {
@@ -329,7 +345,7 @@ export const ChooseFile = ({
   }, []);
 
   return (
-    <section ref={mediaRef} className="flex items-center gap-2 w-full auto-animate">
+    <section ref={mediaRef} className={`flex items-center gap-2 ${hideInput ? "" : "w-full"} auto-animate`}>
       <ShowIf condition={!hideInput}>
         <Input
           placeholder={placeholder}
@@ -348,7 +364,7 @@ export const ChooseFile = ({
       </ShowIf>
 
       <OptionsButton
-        className="!bg-surface-tertiary aspect-square"
+        // className="!bg-surface-tertiary aspect-square"
         icon={<Icons.attachment fill="white" /> }
         onClick={handleOpenPopover}
       >

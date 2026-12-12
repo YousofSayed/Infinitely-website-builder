@@ -8,6 +8,7 @@ import {
 } from "@/constants/shared";
 import { showPreviewState } from "@/helpers/atoms";
 import { db } from "@/helpers/db";
+import { pageSwitchLoadOptions } from "@/helpers/editorLoad";
 import { Icons } from "@/components/Icons/Icons";
 import { Select } from "@/components/Editor/Protos/Select";
 import { useEditorMaybe } from "@grapesjs/react";
@@ -24,6 +25,14 @@ import { useGetInfMetaPostsOnly } from "@/queries/wp.queries";
 import { useWordpress } from "@/hooks/useWordpress";
 import { toast } from "react-toastify";
 import { ToastMsgInfo } from "./Protos/ToastMsgInfo";
+
+// Stable option ids are derived from the WordPress/normal page id, never from
+// the visible title or React useId(), so MCP can address a page across reloads.
+const mcpPageOptionId = (item) => {
+  const raw = typeof item === "string" ? item : item?.value?.ID ?? item?.value?.id;
+  if (raw === undefined || raw === null || raw === "") return "";
+  return `pagesSelector.page.${String(raw).replace(/[^A-Za-z0-9_-]+/g, "_")}`;
+};
 
 export const PagesSelector = () => {
   const editor = useEditorMaybe();
@@ -128,19 +137,21 @@ export const PagesSelector = () => {
     // In Normal mode, value is a string (the page ID/slug)
     // const value = page?.value;
     if (editor.infLoading) {
-      toast.warn(<ToastMsgInfo msg="Please wait for the page to load 😀" />);
+      toast.warn(
+        <ToastMsgInfo msg="Please wait for the page to load 😀" />,
+        { toastId: "infinitely-page-loading" },
+      );
       return;
     }
 
     if (editor.infStore) {
-      toast.warn(<ToastMsgInfo msg="Hang tight, saving your work! 😍" />);
+      toast.warn(<ToastMsgInfo msg="Hang tight, saving your work! 😍" />, {
+        toastId: "infinitely-page-saving",
+      });
       return;
     }
 
     doInNormal(() => {
-      // navigateToAnotherPage(
-      //   typeof value === "string" ? value.toLowerCase() : value.id,
-      // );
       const pageId = typeof value === "string" ? value : value.id;
       if (pageId == localStorage.getItem(current_page_id)) return;
       if (!pageId) return;
@@ -150,19 +161,22 @@ export const PagesSelector = () => {
         );
         if (!confirmChange) return;
       }
-      console.log('page id :',pageId);
       localStorage.setItem(current_page_id, pageId);
       setPageName(pageId);
       setTimeout(() => {
-        editor.load();
-      },200)
+        editor.load(pageSwitchLoadOptions());
+      }, 200);
     });
 
-    console.log("value page : ", value);
-
-    // return;
-    // In WordPress mode, value is the full post object
+    // In WordPress mode, value is the full post object.
     doInWordpress(() => {
+      if (editor.getDirtyCount()) {
+        const confirmChange = confirm(
+          "You have unsaved changes, are you sure you want to switch pages and lose those changes?",
+        );
+        if (!confirmChange) return;
+      }
+
       setWpPostConfig({
         rest_base: value.rest_base,
         post_id: value.ID,
@@ -170,17 +184,18 @@ export const PagesSelector = () => {
         post: value,
       });
 
-      // ✅ FIX 3: Now this will actually stick because the runaway useEffect is fixed!
-      editor.trigger(InfinitelyEvents.storage.loadStart);
-      editor.load();
+      // The storage plugin emits loadStart once; triggering it here as well
+      // produced duplicate loading toasts and a stuck loader on fast switches.
+      editor.load(pageSwitchLoadOptions());
       setPageName(value.slug);
     });
-    
   };
 
   return (
     <li className=" grow-0 w-full h-full   max-w-[min(100%,300px)]">
       <Select
+        data-mcp-control="pagesSelector.select"
+        mcpOptionId={mcpPageOptionId}
         icon={Icons.stNote()}
         className=" bg-surface-tertiary  "
         containerClassName="bg-surface-secondary "
@@ -191,9 +206,20 @@ export const PagesSelector = () => {
         onEnterPress={onSelectPage}
         onItemClicked={onSelectPage}
         onBlur={() => {
-          doInWordpress(() => {
-            setPageName(localStorage.getItem(current_page_id));
-          })
+          // Leaving the menu without choosing restores the CURRENT page name,
+          // so the field never stays showing a half-typed search.
+          const currentId = localStorage.getItem(current_page_id);
+          const matchedPage = pages.find((p) => {
+            const pId = typeof p === "string" ? p : p.value?.ID || p.value?.id;
+            return String(pId) === String(currentId);
+          });
+          setPageName(
+            matchedPage
+              ? typeof matchedPage === "string"
+                ? matchedPage
+                : matchedPage.title
+              : currentId,
+          );
         }}
       />
     </li>

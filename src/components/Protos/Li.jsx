@@ -10,9 +10,15 @@ import { useRecoilValue, useSetRecoilState } from "recoil";
 import Portal from "@/components/Editor/Portal";
 
 //million-ignore
+const mcpPropsFrom = (props) =>
+  Object.fromEntries(
+    Object.entries(props).filter(([key]) => key.startsWith("data-mcp-")),
+  );
+
 export const Li = ({
   children,
   className = "",
+  as: WrapperTag = "button",
   hover = true,
   to = "",
   title = "",
@@ -34,7 +40,11 @@ export const Li = ({
   disabled = false,
   enableSelecting = false,
   icon = (strokeColor, strokeWidth) => {},
+  ...props
 }) => {
+  const mcpProps = mcpPropsFrom(props);
+  // Links and buttons already expose their own interactive semantics.
+  const isNativeControl = Boolean(to) || WrapperTag === "button" || WrapperTag === "a";
   const path = useResolvedPath();
   const setRemoveActives = useSetRecoilState(removeAllActivesState);
   const allActives = useRecoilValue(removeAllActivesState);
@@ -79,7 +89,7 @@ export const Li = ({
       style={{
         backgroundColor:selected ? 'var(--main-bg)' : ''
       }}
-      className={`group relative li-btn aspect-square w-9   rounded-lg cursor-pointer flex items-center justify-center transition-all ${
+      className={`group relative li-btn aspect-square w-9   rounded-lg cursor-pointer! **:cursor-pointer! flex items-center justify-center transition-all ${
         to && path.pathname?.match(to)?.filter((link) => link)?.length
           ? "bg-brand-primary"
           : ""
@@ -92,6 +102,7 @@ export const Li = ({
           to={to}
           // title={title}
           aria-label={title}
+          {...mcpProps}
           ref={refForward}
           target={target}
           className={`w-full h-full   
@@ -139,10 +150,12 @@ export const Li = ({
           {children}
         </Link>
       ) : (
-        <button
-          disabled={disabled}
+        <WrapperTag
+          disabled={WrapperTag === "button" ? disabled : undefined}
           ref={refForward}
           aria-label={title}
+          {...mcpProps}
+          role={isNativeControl ? undefined : "menuitem"}
           // title={title}
           className={`w-full h-full  flex justify-center items-center 
           
@@ -189,7 +202,7 @@ export const Li = ({
                 isClicked && allActives == title ? "white" : undefined
               )}
           {children}
-        </button>
+        </WrapperTag>
       )}
 
       {notify && (

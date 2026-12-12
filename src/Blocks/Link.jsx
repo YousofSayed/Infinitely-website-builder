@@ -192,18 +192,20 @@ export const Link = async ({ editor }) => {
           {
             name: "target",
             label: "Open in new tap",
-            role: "handler",
+            role: "attribute",
             type: "switch",
+            attributeOnSwitchTrueValue :'_blank',
+            attributeOnSwitchFalseValue :'',
             init({ editor, trait, model }) {
               trait.value = Boolean(model.getAttributes().target);
             },
-            onSwitch(value) {
-              const sle = editor.getSelected();
-              if (!sle) return;
-              console.log("sitch value  : ", value);
+            // onSwitch(value) {
+            //   const sle = editor.getSelected();
+            //   if (!sle) return;
+            //   console.log("sitch value  : ", value);
 
-              sle.addAttributes({ target: value ? "_blank" : "" });
-            },
+            //   sle.addAttributes({ target: value ? "_blank" : "" });
+            // },
           },
         ]),
       },

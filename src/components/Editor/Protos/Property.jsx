@@ -26,6 +26,7 @@ import { useRecoilValue, useSetRecoilState } from "recoil";
 export const Property = ({
   label,
   cssProp,
+  mcpControlId,
   sectionClassName = "",
   inputClassName = "",
   placeholder = "",
@@ -79,6 +80,7 @@ export const Property = ({
         ""
       )}
       <Input
+        data-mcp-control={mcpControlId}
         autoCorrect="off"
         className={`${inputClassName ? inputClassName : `${wrap ? "w-full" : "w-full"}`
           } h-full   font-semibold bg-surface-secondary rounded-lg px-2 py-2 outline-none border-2 border-transparent focus:border-blue-600 transition-colors text-white`}

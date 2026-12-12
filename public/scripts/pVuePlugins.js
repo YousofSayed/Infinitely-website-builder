@@ -12,6 +12,7 @@ window["vIntersectionObserver"] = new IntersectionObserver(
         entrie.target.dispatchEvent(
           new CustomEvent(`enterview`, { detail: { interscrt: true } })
         );
+        
       } else {
         console.log('out view', entrie.target);
 
@@ -25,7 +26,7 @@ window["vIntersectionObserver"] = new IntersectionObserver(
     // root: null,
     // a thin band around the viewport center (±1%)
     // rootMargin:'-50% 0% -50% 0%',
-    threshold: [0, 1],
+    threshold: 1,
     // root: null,
     // threshold: 0,
     // rootMargin: "-50% 0px -50% 0px",

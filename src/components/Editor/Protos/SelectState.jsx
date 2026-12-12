@@ -290,11 +290,24 @@ export const SelectState = memo(({ placeholder }) => {
     };
 
     editor.on("inf:rules:update", callback);
-    editor.on("device:change", updateCurrentIndex);
+
+    // The state index needs the whole stylesheet (serialize + parse). Run it
+    // on the next frame so a device switch is never blocked by it.
+    let frame = 0;
+    const deferredUpdateCurrentIndex = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        updateCurrentIndex();
+      });
+    };
+
+    editor.on("device:change", deferredUpdateCurrentIndex);
 
     return () => {
+      if (frame) cancelAnimationFrame(frame);
       editor.off("inf:rules:update", callback);
-      editor.off("device:change", updateCurrentIndex);
+      editor.off("device:change", deferredUpdateCurrentIndex);
     };
   }, [editor]);
 

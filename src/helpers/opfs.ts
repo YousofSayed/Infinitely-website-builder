@@ -1,4 +1,5 @@
 import { dir, file, OTDir, OTFile, write } from "opfs-tools";
+import { toStoredBytes } from "./binary-copy.js";
 
 export type OPFSEvents =
   | "fileCreated"
@@ -52,7 +53,7 @@ interface FileReadEvent {
 interface FileWrittenEvent {
   type: "fileWritten";
   fileName: string;
-  content: string | Blob | File;
+  bytes: number;
 }
 
 interface EntryRemovedEvent {
@@ -313,28 +314,7 @@ export class OPFS {
       // // (await writer).write(content as any)
       // await write(fileHandle, content);
 
-      let bufferContent;
-
-      if (typeof content === "string") {
-        // ✅ Encode plain text (UTF-8)
-        bufferContent = new TextEncoder().encode(content);
-      } else if (content instanceof Blob) {
-        // ✅ Read raw binary data directly from Blob (no text decoding)
-        bufferContent = await content.arrayBuffer();
-      } else if (
-        content instanceof ArrayBuffer ||
-        ArrayBuffer.isView(content)
-      ) {
-        // ✅ Already binary data
-        bufferContent =
-          content instanceof ArrayBuffer ? content : content.buffer;
-      } else {
-        throw new TypeError(
-          `Unsupported content type for writeFile: ${Object.prototype.toString.call(
-            content
-          )}`
-        );
-      }
+      const bufferContent = await toStoredBytes(content);
 
       await write(fileHandle, bufferContent);
 
@@ -657,10 +637,15 @@ export class OPFS {
     }[]
   ) {
     for (const { path, content, options } of pathesAndContents) {
-      const file = await this.getFile(path);
-      const isExist = file.exists();
+      let file = await this.getFile(path);
+      // exists() is async: without the await this check was always truthy
+      // (a Promise object), so a missing file produced an opaque IndexedDB
+      // error downstream instead of this message.
+      const isExist = await file.exists();
       if (!isExist) {
-        throw new Error(`File not exist for path : ${path}`);
+        // throw new Error(`File not exist for path : ${path}`);
+       await this.createFile(path, content, true);
+        console.warn(`File not exist for path : ${path}. Created new file.`);
       }
 
       if (file) {
@@ -684,28 +669,7 @@ export class OPFS {
 
         //  const isSameContent =  await file.arrayBuffer()  == content
 
-        let bufferContent;
-
-        if (typeof content === "string") {
-          // ✅ Encode plain text (UTF-8)
-          bufferContent = new TextEncoder().encode(content);
-        } else if (content instanceof Blob) {
-          // ✅ Read raw binary data directly from Blob (no text decoding)
-          bufferContent = await content.arrayBuffer();
-        } else if (
-          content instanceof ArrayBuffer ||
-          ArrayBuffer.isView(content)
-        ) {
-          // ✅ Already binary data
-          bufferContent =
-            content instanceof ArrayBuffer ? content : content.buffer;
-        } else {
-          throw new TypeError(
-            `Unsupported content type for writeFile: ${Object.prototype.toString.call(
-              content
-            )}`
-          );
-        }
+        const bufferContent = await toStoredBytes(content);
 
         const prevWriter = this.#openedWriters.get(file.path);
         prevWriter && await prevWriter.close();
@@ -718,16 +682,22 @@ export class OPFS {
         await writer.close();
         this.#openedWriters.delete(file.path);
 
-        // await write(file, bufferContent);
+        // Emit metadata only. The bytes were transferred to the opfs-tools
+        // worker and their original buffer is detached, so it cannot be cloned.
         const event = {
           type: "fileWritten",
           fileName: (file as any).name,
-          content,
+          bytes: bufferContent.byteLength,
         } as FileWrittenEvent;
-        this.#broadcast.postMessage(event);
-        this.#eventTarget.dispatchEvent(
-          new CustomEvent("opfs", { detail: event })
-        );
+        try {
+          this.#broadcast.postMessage(event);
+          this.#eventTarget.dispatchEvent(
+            new CustomEvent("opfs", { detail: event })
+          );
+        } catch {
+          // A failed notification must not turn a successful write into an MCP
+          // error. Consumers can re-read the file through the normal OPFS API.
+        }
       }
     }
 

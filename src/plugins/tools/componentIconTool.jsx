@@ -21,6 +21,7 @@ export const componentIconTool = (editor) => {
     label: sle.getIcon(),
     forAll: true,
     cond: true,
+    id:`icon-tool`,
     commandName: "",
   });
 };

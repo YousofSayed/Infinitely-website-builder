@@ -13,7 +13,7 @@ import { opfs } from "@/helpers/initOpfs";
 import { Select } from "@/components/Editor/Protos/Select";
 import { ToastMsgInfo } from "@/components/Editor/Protos/ToastMsgInfo";
 import { useAutoAnimate } from "@formkit/auto-animate/react";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useState } from "react";
 import { toast } from "react-toastify";
 import {
   useRecoilState,
@@ -26,6 +26,8 @@ import {
   useGetWpOptionQueryMutation,
 } from "@/queries/wp.queries";
 import { urlRgx } from "@/constants/rgxs";
+import { usePlanLimitDialog } from "@/hooks/usePlanLimitDialog";
+import { isLimitHited } from "@/helpers/projectPlanLimit";
 
 export const CreateProjectModal = ({
   onCloseClick = (ev) => {},
@@ -43,6 +45,8 @@ export const CreateProjectModal = ({
   const [animatedRed] = useAutoAnimate();
   const [isProjectInited, setIsProjectInited] =
     useRecoilState(isProjectInitedState);
+
+  const { showPlanLimitDialog } = usePlanLimitDialog();
 
   const [loading, setLoading] = useState(false);
 
@@ -64,6 +68,19 @@ export const CreateProjectModal = ({
   });
 
   const addProject = async () => {
+    // alert('wow')
+    // if (await isLimitHited()) {
+    //   setShowCrtModal(false);
+    //   showPlanLimitDialog();
+    //   return
+    // }
+
+
+    if(!data.name  || !data.app_type) {
+      toast.error(<ToastMsgInfo msg={`Project data is missed 😩`} />);
+      throw new Error(`Project data is missed`);
+    }
+
     if (data.app_type == "wordpress") {
       if (
         !(
@@ -243,6 +260,15 @@ export const CreateProjectModal = ({
     }
     // setIsProjectInited(true);
   };
+
+  // useLayoutEffect(() => {
+  //   (async () => {
+  //     if (await isLimitHited()) {
+  //       setShowCrtModal(false);
+  //       showPlanLimitDialog();
+  //     }
+  //   })();
+  // }, []);
 
   return (
     <>

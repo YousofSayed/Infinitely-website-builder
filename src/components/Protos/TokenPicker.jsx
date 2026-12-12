@@ -1,10 +1,10 @@
 /**
  * @file TokenPicker.jsx
- * @description A highly optimized, generic, and reusable base component for 
- * autocomplete/token picking in input and textarea fields. It handles floating 
- * UI positioning, caret coordinate calculations, keyboard navigation, generic 
+ * @description A highly optimized, generic, and reusable base component for
+ * autocomplete/token picking in input and textarea fields. It handles floating
+ * UI positioning, caret coordinate calculations, keyboard navigation, generic
  * token insertion logic, app-wide event broadcasting, and global tooltip rendering.
- * 
+ *
  * @module TokenPicker
  */
 
@@ -30,10 +30,19 @@ import Fuse from "fuse.js";
 import Portal from "@/components/Editor/Portal";
 import { Tooltip } from "react-tooltip";
 
+// ✅ shared across ALL TokenPicker instances — any field (Select, etc.)
+// can check window.__infActiveTokenPickers to know a picker is open
+const bumpActiveTokenPickers = (delta) => {
+  window.__infActiveTokenPickers = Math.max(
+    0,
+    (window.__infActiveTokenPickers || 0) + delta,
+  );
+};
+
 export const defaultIsSupportedField = (el) => {
   if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement))
     return false;
-  if (el.closest(".monaco-editor")) return false; 
+  if (el.closest(".monaco-editor")) return false;
   if (el.disabled || el.readOnly) return false;
   if (
     el instanceof HTMLInputElement &&
@@ -88,7 +97,7 @@ const getTokenBounds = (input, pairs) => {
         if (!bestMatch || startIdx > bestMatch.triggerStart) {
           bestMatch = { triggerStart: startIdx, triggerEnd: caret, query, pair };
         }
-        break; 
+        break;
       }
 
       const closeIdx = rest.indexOf(pair.end);
@@ -101,7 +110,12 @@ const getTokenBounds = (input, pairs) => {
         }
         const query = rest.slice(0, closeIdx);
         if (!bestMatch || startIdx > bestMatch.triggerStart) {
-          bestMatch = { triggerStart: startIdx, triggerEnd: absoluteCloseIdx, query, pair };
+          bestMatch = {
+            triggerStart: startIdx,
+            triggerEnd: absoluteCloseIdx,
+            query,
+            pair,
+          };
         }
         break;
       } else {
@@ -175,6 +189,7 @@ export const TokenPicker = ({
   const virtuosoRef = useRef(null);
   const insertingRef = useRef(false);
   const headerRef = useRef(null);
+  const didOpenRef = useRef(false); // ✅ tracks if THIS instance holds a count
 
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
@@ -204,7 +219,8 @@ export const TokenPicker = ({
 
   const fuseIndex = useMemo(() => {
     if (!items || items.length === 0) return null;
-    const isPrimitiveList = typeof items[0] === "string" || typeof items[0] === "number";
+    const isPrimitiveList =
+      typeof items[0] === "string" || typeof items[0] === "number";
 
     return new Fuse(items, {
       keys: isPrimitiveList ? [] : searchKeys,
@@ -229,7 +245,8 @@ export const TokenPicker = ({
   const safeExtractValue = useCallback(
     (item) => {
       if (extractValue) return extractValue(item);
-      if (typeof item === "string" || typeof item === "number") return String(item);
+      if (typeof item === "string" || typeof item === "number")
+        return String(item);
       return item?.key || item?.value || String(item);
     },
     [extractValue],
@@ -256,6 +273,11 @@ export const TokenPicker = ({
   );
 
   const close = useCallback(() => {
+    // ✅ release this instance's count (only if it holds one)
+    if (didOpenRef.current) {
+      didOpenRef.current = false;
+      bumpActiveTokenPickers(-1);
+    }
     activeFieldRef.current = null;
     setShow(false);
     setSearch("");
@@ -273,7 +295,16 @@ export const TokenPicker = ({
           const x = rect.left + coords.left - input.scrollLeft;
           const y = rect.top + coords.top - input.scrollTop;
           const h = coords.height || 0;
-          return { x, y, width: 1, height: h, top: y, left: x, right: x + 1, bottom: y + h };
+          return {
+            x,
+            y,
+            width: 1,
+            height: h,
+            top: y,
+            left: x,
+            right: x + 1,
+            bottom: y + h,
+          };
         },
       });
       requestAnimationFrame(update);
@@ -292,12 +323,20 @@ export const TokenPicker = ({
       const wasClosed = !show;
       activeFieldRef.current = { element: input, ...bounds };
 
-      if (headerRef.current) headerRef.current.textContent = bounds.query || placeholder;
+      if (headerRef.current)
+        headerRef.current.textContent = bounds.query || placeholder;
 
       setSearch(bounds.query);
       setSelectedIndex(0);
 
       if (wasClosed) {
+        // ✅ mark open SYNCHRONOUSLY so the Select sees it before its own
+        // input handler runs → no menu flicker
+        if (!didOpenRef.current) {
+          didOpenRef.current = true;
+          bumpActiveTokenPickers(1);
+        }
+        window.dispatchEvent(new CustomEvent("inf-close-all-popovers"));
         setShow(true);
         openAt(input);
       }
@@ -344,9 +383,31 @@ export const TokenPicker = ({
     [close, pairs, prefix],
   );
 
+  // ✅ replaces the old "if (show) dispatch close-all" effect —
+  // keeps the shared count in sync even for externally controlled open/close
   useEffect(() => {
-    if (show) window.dispatchEvent(new CustomEvent("inf-close-all-popovers"));
+    if (show) {
+      if (!didOpenRef.current) {
+        didOpenRef.current = true;
+        bumpActiveTokenPickers(1);
+      }
+      window.dispatchEvent(new CustomEvent("inf-close-all-popovers"));
+    } else if (didOpenRef.current) {
+      didOpenRef.current = false;
+      bumpActiveTokenPickers(-1);
+    }
   }, [show]);
+
+  // ✅ safety: release the count if this picker unmounts while open
+  useEffect(
+    () => () => {
+      if (didOpenRef.current) {
+        didOpenRef.current = false;
+        bumpActiveTokenPickers(-1);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -354,7 +415,12 @@ export const TokenPicker = ({
       const floatingEl = refs.floating.current;
       const activeEl = activeFieldRef.current?.element;
 
-      if (floatingEl && !floatingEl.contains(e.target) && activeEl && !activeEl.contains(e.target)) {
+      if (
+        floatingEl &&
+        !floatingEl.contains(e.target) &&
+        activeEl &&
+        !activeEl.contains(e.target)
+      ) {
         close();
       }
     };
@@ -397,10 +463,12 @@ export const TokenPicker = ({
       switch (e.key) {
         case "ArrowDown":
           e.preventDefault();
+          e.stopPropagation(); // ✅ picker owns this key — Select never sees it
           setSelectedIndex((i) => Math.min(i + 1, filteredItems.length - 1));
           break;
         case "ArrowUp":
           e.preventDefault();
+          e.stopPropagation(); // ✅
           setSelectedIndex((i) => Math.max(i - 1, 0));
           break;
         case "Enter":
@@ -408,11 +476,13 @@ export const TokenPicker = ({
           const token = filteredItems[selectedIndex];
           if (!token) return;
           e.preventDefault();
+          e.stopPropagation(); // ✅
           chooseToken(safeExtractValue(token));
           break;
         }
         case "Escape":
           e.preventDefault();
+          e.stopPropagation(); // ✅
           close();
           break;
       }
@@ -427,7 +497,11 @@ export const TokenPicker = ({
 
   useEffect(() => {
     if (virtuosoRef.current && show && filteredItems.length > 0) {
-      virtuosoRef.current.scrollToIndex({ index: selectedIndex, align: "center", behavior: "auto" });
+      virtuosoRef.current.scrollToIndex({
+        index: selectedIndex,
+        align: "center",
+        behavior: "auto",
+      });
     }
   }, [selectedIndex, show, filteredItems.length]);
 
@@ -440,18 +514,25 @@ export const TokenPicker = ({
           ref={refs.setFloating}
           style={{ ...floatingStyles, zIndex: 999999 }}
           data-token-picker-popup
+          data-mcp-scope="tokenPicker"
           className="w-[320px] max-h-[350px] overflow-hidden rounded-lg border border-slate-600 bg-surface-tertiary shadow-2xl"
         >
           <header className="flex items-center justify-between gap-2 border-b border-slate-600 bg-surface-secondary px-3 py-2">
             <section className="flex items-center gap-2 min-w-0">
               {headerIcon}
-              <span ref={headerRef} className="truncate text-sm text-slate-400">
+              <span
+                ref={headerRef}
+                data-mcp-control="tokenPicker.header"
+                className="truncate text-sm text-slate-400"
+              >
                 {placeholder}
               </span>
             </section>
             {refreshIcon && (
               <section>
-                <i className={`block ${(isLoading || isRefetching) && "animate-spin"}`}>
+                <i
+                  className={`block ${(isLoading || isRefetching) && "animate-spin"}`}
+                >
                   {refreshIcon}
                 </i>
               </section>
@@ -474,17 +555,29 @@ export const TokenPicker = ({
                 overscan={300}
                 increaseViewportBy={{ top: 500, bottom: 500 }}
                 components={{
-                  Item: (props) => <div className="flex flex-col my-2 px-2" {...props} />,
+                  Item: (props) => (
+                    <div className="flex flex-col my-2 px-2" {...props} />
+                  ),
                 }}
                 itemContent={(index, item) => {
                   const selected = index === selectedIndex;
+                  const tokenKey = safeExtractValue(item);
+                  const stableTokenKey = String(tokenKey || "current")
+                    .replace(/[^A-Za-z0-9_-]+/g, "_")
+                    .replace(/^_+|_+$/g, "")
+                    .slice(0, 80) || "current";
                   return (
                     <button
                       type="button"
+                      data-mcp-control={`wpTokenPicker.token.${stableTokenKey}`}
+                      data-mcp-option=""
+                      data-mcp-value={tokenKey}
+                      data-mcp-label={tokenKey}
                       onMouseDown={(e) => {
                         e.preventDefault();
-                        chooseToken(safeExtractValue(item));
+                        chooseToken(tokenKey);
                       }}
+                      onClick={() => chooseToken(tokenKey)}
                       className="w-full text-left"
                     >
                       {safeRenderItem(item, index, selected)}

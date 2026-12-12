@@ -27,6 +27,7 @@ import {
   current_page_id,
   current_project_id,
 } from "@/constants/shared";
+import { clearConsoleLogs } from "@/desktop/mcpConsoleRegistry";
 import { tailwindClasses } from "@/constants/tailwindClasses";
 import {
   appInstallingState,
@@ -67,7 +68,6 @@ import { opfs } from "@/helpers/initOpfs";
 import { swAliveInterval } from "@/helpers/keepSwAlive";
 import { useOfflineHandler } from "@/hooks/useOfflineHandler";
 import { useShortcuts } from "@/hooks/useShortcuts";
-import { useWorkerToast } from "@/hooks/useWorkerToast";
 import { useWorkreFetch } from "@/hooks/useWorkreFetch";
 import { initDBAssetsSw } from "@/serviceWorkers/initDBAssets-sw";
 import { useAutoAnimate } from "@formkit/auto-animate/react";
@@ -144,6 +144,9 @@ export function Editor({ params }) {
         JSXModal: ev.detail.JSXModal,
         width: ev.detail.width,
         height: ev.detail.height,
+        mcpId: ev.detail.mcpId || "",
+        mcpTitle: ev.detail.mcpTitle || "",
+        mcpCommand: ev.detail.mcpCommand || "",
       });
     };
 
@@ -282,6 +285,7 @@ export function Editor({ params }) {
         windowNavigate,
       );
 
+      clearConsoleLogs();
       setLogs([]);
     };
   }, []);
@@ -301,7 +305,11 @@ export function Editor({ params }) {
 
   useOfflineHandler(Object.values(allWorkersDone).every(Boolean));
   useWorkreFetch(offlineInstallerWorker);
-  useWorkerToast();
+  // NOTE: the worker -> UI toast relay is mounted once at the app root
+  // (App.jsx). It must NOT live here: a loader toast (e.g. "Init Project")
+  // can finish while this route is unmounted during a project switch, and a
+  // relay bound to this component would miss the dismissal.
+  
 
   return (
     <>
@@ -330,112 +338,121 @@ export function Editor({ params }) {
                   <HomeNav />
 
                   <section
-                    // ref={parent}
                     id="main-group"
-                    className={`
-                     w-full flex flex-col h-full `}
+                    className="flex flex-col w-full min-w-0 min-h-0 h-full overflow-hidden"
                   >
-                    {/* {!showPreview && <HomeHeader />} */}
                     <HomeHeader />
 
                     <Group
-                      id={"panels-group"}
-                      tagName="section"
-                      className="flex h-full w-full"
-                      direction="horizontal"
-                      autoSaveId="panels-v2" // 👈 Changed to clear old cached layouts
+                      id="panels-group"
+                      orientation="horizontal"
+                      className="flex-1 min-h-0 min-w-0 w-full overflow-hidden"
                     >
-                      {/* --- LEFT PANEL --- */}
-                      <ShowIf
-                        condition={Object.values(showsComponents).some(
-                          (item) => !isPlainObject(item) && Boolean(item),
-                        )}
-                      >
-                        <Panel
-                          defaultSize="20%" // Starts at 20% when revealed
-                          id="left-panel"
-                          order={1}
-                          minSize="20%" // 👈 Min size is 20% of available width
-                        >
-                          <section className="h-full w-full auto-animate">
-                            <ShowIf condition={showsComponents.layers}>
-                              <Aside dir="right">
-                                <Layers />
-                              </Aside>
-                            </ShowIf>
-
-                            <ShowIf
-                              condition={showsComponents.animationsBuilder}
+                      {Object.values(showsComponents).some(
+                        (item) => !isPlainObject(item) && Boolean(item),
+                      ) && (
+                        <>
+                          <Panel
+                            id="left-panel"
+                            order={1}
+                            defaultSize="20%"
+                            minSize="20%"
+                            className="min-w-0 overflow-hidden"
                             >
-                              <Aside>
-                                <AnimationsBuilder />
-                              </Aside>
-                            </ShowIf>
-
-                            <ShowIf condition={showsComponents.stylesBuilder}>
-                              <section className="h-full pl-2 pr-1 overflow-y-auto hideScrollBar">
-                                <StyleAside />
-                              </section>
-                            </ShowIf>
-
-                            <ShowIf condition={showsComponents.viewPanel}>
-                              <ShowIf
-                                condition={
-                                  showsComponents.views?.[
-                                    showsComponents.views.viewKey
-                                  ]?.supportNav &&
-                                  !Object.values(
-                                    showsComponents.views?.[
-                                      showsComponents.views.viewKey
-                                    ]?.panels,
-                                  ).some((item) => item.show)
-                                }
-                              >
-                                <ViewsPanelNav />
+                            <section className="h-full w-full min-w-0 overflow-hidden auto-animate">
+                              <ShowIf condition={showsComponents.layers}>
+                                <Aside dir="right">
+                                  <Layers />
+                                </Aside>
                               </ShowIf>
 
                               <ShowIf
-                                condition={
-                                  showsComponents.views?.viewKey &&
-                                  Object.values(
+                                condition={showsComponents.animationsBuilder}
+                              >
+                                <Aside>
+                                  <AnimationsBuilder />
+                                </Aside>
+                              </ShowIf>
+
+                              <ShowIf condition={showsComponents.stylesBuilder}>
+                                <section className="h-full min-w-0 pl-2 pr-1 overflow-y-auto overflow-x-hidden hideScrollBar">
+                                  <StyleAside />
+                                </section>
+                              </ShowIf>
+
+                              <ShowIf condition={showsComponents.viewPanel}>
+                                <ShowIf
+                                  condition={
                                     showsComponents.views?.[
                                       showsComponents.views.viewKey
-                                    ]?.panels,
-                                  ).some((item) => item.show)
-                                }
-                              >
-                                <ViewsPanel
-                                  viewKey={showsComponents.views.viewKey}
-                                />
+                                    ]?.supportNav &&
+                                    !Object.values(
+                                      showsComponents.views?.[
+                                        showsComponents.views.viewKey
+                                      ]?.panels,
+                                    ).some((item) => item.show)
+                                  }
+                                >
+                                  <ViewsPanelNav />
+                                </ShowIf>
+
+                                <ShowIf
+                                  condition={
+                                    showsComponents.views?.viewKey &&
+                                    Object.values(
+                                      showsComponents.views?.[
+                                        showsComponents.views.viewKey
+                                      ]?.panels,
+                                    ).some((item) => item.show)
+                                  }
+                                >
+                                  <ViewsPanel
+                                    viewKey={showsComponents.views.viewKey}
+                                  />
+                                </ShowIf>
                               </ShowIf>
-                            </ShowIf>
-                          </section>
-                        </Panel>
+                            </section>
+                          </Panel>
 
-                        <Separator className="w-[5px] bg-brand-primary opacity-0 hover:opacity-[1] transition-all" />
-                      </ShowIf>
+                          <Separator className="w-[5px] shrink-0 bg-brand-primary opacity-0 hover:opacity-100 transition-opacity" />
+                        </>
+                      )}
 
-                      {/* --- CENTER PANEL --- */}
-                      {/* No defaultSize = This panel automatically takes all remaining space */}
-                      <Panel id="center" order={2}>
-                        <Iframe />
+                      <Panel
+                        id="center"
+                        order={2}
+                        minSize="0%"
+                        className="min-w-0 overflow-hidden"
+                      >
+                        <div className="w-full h-full min-w-0 min-h-0 overflow-hidden">
+                          <Iframe />
+                        </div>
                       </Panel>
 
-                      <Separator className="w-[5px] bg-brand-primary opacity-0 hover:opacity-[1] transition-all" />
+                      <Separator className="w-[5px] shrink-0 bg-brand-primary opacity-0 hover:opacity-100 transition-opacity" />
 
-                      {/* --- RIGHT PANEL --- */}
                       <Panel
-                        defaultSize="300px" // 👈 Starts exactly from 300px
-                        order={3}
                         id="right-panel"
-                        minSize="20%" // 👈 Min size is 20% of available width
+                        order={3}
+                        defaultSize="300px"
+                        minSize="20%"
+                        className="min-w-0 overflow-hidden"
                       >
-                        <Aside className="">
-                          {pathname.pathname != "/add-blocks" && (
-                            <AsideControllers />
-                          )}
-                          <Outlet />
-                        </Aside>
+                        <div className="w-full h-full min-w-0 min-h-0 overflow-hidden">
+                          <Aside className="h-full min-h-0 min-w-0 gap-2">
+                            <section className="h-full min-h-0 min-w-0 flex flex-col gap-2 overflow-hidden">
+                              <header className="h-fit shrink-0">
+                                {pathname.pathname !== "/add-blocks" && (
+                                  <AsideControllers />
+                                )}
+                              </header>
+
+                              <section className="flex-1 min-h-0 min-w-0 w-full max-w-full overflow-y-auto overflow-x-hidden hideScrollBar">
+                                <Outlet />
+                              </section>
+                            </section>
+                          </Aside>
+                        </div>
                       </Panel>
                     </Group>
                   </section>

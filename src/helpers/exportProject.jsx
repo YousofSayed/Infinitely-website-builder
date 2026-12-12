@@ -11,6 +11,7 @@ import {
   motionId,
   project_faild_build_msg,
   project_successfully_build_msg,
+  SCRIPT_DEFINITIONS_FOR_BUILD_AND_PREVIEW,
 } from "@/constants/shared";
 import {
   buildGsapMotionsScript,
@@ -19,6 +20,8 @@ import {
   cleanMotions,
   defineFontFace,
   defineRoot,
+  getFontFamilyAliases,
+  getWpFontProxyUrl,
   doDocument,
   doInNormalAsyncInWorker,
   doInWordpressAsyncInWorker,
@@ -135,6 +138,7 @@ export async function buildProject(props) {
           props.projectSetting.disable_gsap_scrollTrigger,
         projectSetting: props.projectSetting,
       }).map(async (url) => {
+        if (url.external) return null;
         return zip.file(
           `libs/js/${url.name}`,
           await (await fetch(url.localUrl)).blob(),
@@ -266,7 +270,7 @@ export async function buildProject(props) {
       );
     }
 
-    zip.file("css/fonts.css", buildFontFaces(projectData.fonts));
+    zip.file("css/fonts.css", buildFontFaces(projectData));
 
     // Handling libs folder
     const cssHandles = await opfs.getAllFiles(defineRoot(`libs/css`), {
@@ -622,6 +626,47 @@ export const getProject = async (props) => {
 };
 
 /**
+ * Builds a deploy-ready archive. Unlike getProject/exportProject this contains
+ * only files that belong on the published website — no editor metadata,
+ * screenshots, AI chats or WordPress post JSON.
+ *
+ * @param {{projectId:number , projectSetting : import('@/helpers/types').ProjectSetting}} props
+ * @returns {Promise<{file: ArrayBuffer, name: string}>}
+ */
+export const buildStaticSite = async (props) => {
+  const projectData = await db.projects.get(+props.projectId);
+  const zip = await buildProject(props);
+
+  for (const filePath of Object.keys(zip.files)) {
+    if (
+      filePath.startsWith("editor/") ||
+      filePath.startsWith("ai/") ||
+      filePath.startsWith("posts/") ||
+      filePath === "screenshot.webp" ||
+      filePath === "infinitely.json"
+    ) {
+      zip.remove(filePath);
+    }
+  }
+
+  const file = await zip.generateAsync({
+    type: "arraybuffer",
+    compression: "DEFLATE",
+    compressionOptions: { level: 6 },
+    streamFiles: true,
+  });
+
+  const name = String(projectData?.name || "site")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+
+  return { file, name: `${name || "site"}.zip` };
+};
+
+/**
  *
  * @param {{asJson:boolean , projectId:number , toastId:string, projectSetting : import('@/helpers/types').ProjectSetting}} props
  */
@@ -743,7 +788,7 @@ async function buildPage({
       rel="icon"
       href="${projectData.logo ? `${urlDots}/${projectData.logo}` : ""}"
     />
-    <link rel="stylesheet" href="${urlDots}/global/style.css" />
+
     <link rel="stylesheet" href="${urlDots}/css/infinitely-themes.css" />
     <link rel="stylesheet" href="${urlDots}/global/infinitely.css" />
     <link rel="stylesheet" href="${urlDots}/global/global.css" />
@@ -798,20 +843,13 @@ async function buildPage({
     ${helmet?.customMetaTags instanceof Blob
       ? await helmet?.customMetaTags?.text?.()
       : helmet?.customMetaTags || ""}
-    ${projectSetting.enable_spline_viewer
-      ? `<script src="https://unpkg.com/@splinetool/viewer@1.10.27/build/spline-viewer.js" type="module"></script>`
-      : ""}
-  `;
 
-  // const handleSrcBuilds = () => {
-  //   document.querySelectorAll(`[${inf_build_url}]`).forEach((el) => {
-  //     const url = el.getAttribute(`${inf_build_url}`);
-  //     console.log("from worker : url =", url);
 
-  //     el.setAttribute("src", url.replace("infinitely", urlDots));
-  //   });
-  // };
-  // handleSrcBuilds();
+      `;
+
+      // ${projectSetting.enable_spline_viewer
+      //   ? `<script src="https://cdn.spline.design/@splinetool/viewer@2.0.218/build/spline-viewer.js" type="module"></script>`
+      //   : ""}
 
   const { document } = parseHTML(doDocument(await pageFile.text()));
   const els = document.querySelectorAll(`[${inf_symbol_Id_attribute}]`);
@@ -823,32 +861,37 @@ async function buildPage({
       )
     ).text();
   }
-  // const dv = await (
-  //   await import("@/constants/directivesAttributes")
-  // ).directivesAttributes;
-
-  //  document
-  //   .querySelectorAll(`${dv.map((dvItem) => `[${dvItem}]`).join(",")}`)
-  //   .forEach((el) => {
-  //     dv.forEach((dvItem) => {
-  //       const attrVal = el.getAttribute(dvItem);
-  //       if (!attrVal) return;
-  //       el.setAttribute(
-  //         dvItem,
-  //         `
-  //     (()=>  {try {
-  //        return (${attrVal})
-  //   } catch (error) {
-  //     console.error(error  , 'error at ${dvItem} directive in this el : ', $el  );
-  //     throw new Error(error);
-  //   }})()
-  //       `
-  //       );
-  //     });
-  //   });
 
   const themeName = projectData?.themes?.default_theme || "";
   const themeMode = projectData?.themes?.default_mode || "";
+  const motionIndex = (() => {
+                // Real base scripts before GSAP:
+                // 0 - infinitely.js
+                // 1 - dev.js
+                // 2+ - swiper.js (optional)
+                // 3+ - swiper-element.js (optional)
+                // then GSAP group
+                // then petite-vue group
+
+                let index = 2; // infinitely.js + dev.js
+
+                // swiper adds TWO scripts
+                if (projectSetting.enable_swiperjs) {
+                  index += 2;
+                }
+
+                // GSAP core
+                if (!projectSetting.disable_gsap_core) index++;
+
+                // ScrollTrigger
+                if (!projectSetting.disable_gsap_scrollTrigger) index++;
+
+                // SplitText
+                if (!projectSetting.disable_gsap_splitText) index++;
+
+                // insert AFTER GSAP group, BEFORE petite-vue
+                return index;
+              })();
 
   const pageRaw = html`
     <!DOCTYPE html>
@@ -888,54 +931,41 @@ async function buildPage({
               .join("\n")}
 
         <script src="${urlDots}/global/global.js"></script>
-        <script src="${urlDots}/js/${page.name}.js"></script>
         ${buildScripts({
           disablePvue: projectSetting.disable_petite_vue,
           disableGsapCore: projectSetting.disable_gsap_core,
           disableGsapScrollTrigger: projectSetting.disable_gsap_scrollTrigger,
           projectSetting,
+          includeBuildAndPreview:false,
           inserts: [
             {
-              index: (() => {
-                // Real base scripts before GSAP:
-                // 0 - infinitely.js
-                // 1 - dev.js
-                // 2+ - swiper.js (optional)
-                // 3+ - swiper-element.js (optional)
-                // then GSAP group
-                // then petite-vue group
-
-                let index = 2; // infinitely.js + dev.js
-
-                // swiper adds TWO scripts
-                if (projectSetting.enable_swiperjs) {
-                  index += 2;
-                }
-
-                // GSAP core
-                if (!projectSetting.disable_gsap_core) index++;
-
-                // ScrollTrigger
-                if (!projectSetting.disable_gsap_scrollTrigger) index++;
-
-                // SplitText
-                if (!projectSetting.disable_gsap_splitText) index++;
-
-                // insert AFTER GSAP group, BEFORE petite-vue
-                return index;
-              })(),
+              index: motionIndex ,
 
               item: {
                 name: `${page.name}.js`,
                 buildUrl: `/js/motions/${page.name}.js`,
+
               },
             },
+
+            {
+              index: motionIndex + 1,
+              item:{
+                name: `${page.name}.js`,
+                buildUrl: `/js/${page.name}.js`,
+              }
+            }
+
           ],
-        })
+        }).concat(SCRIPT_DEFINITIONS_FOR_BUILD_AND_PREVIEW)
           .map(
             (url) =>
-              `<script src="${urlDots}${
-                url.buildUrl ? `${url.buildUrl}` : `/libs/js/${url.name}`
+              `<script src="${
+                url.external
+                  ? url.localUrl
+                  : `${urlDots}${
+                      url.buildUrl ? `${url.buildUrl}` : `/libs/js/${url.name}`
+                    }`
               }" ${
                 url.attributes && isPlainObject(url.attributes)
                   ? Object.entries(url.attributes).map(
@@ -945,29 +975,46 @@ async function buildPage({
               }></script>`,
           )
           .join("\n")}
-      </body>
-    </html>
-  `;
+
+          </body>
+          </html>
+          `;
+          // <script src="${urlDots}/js/${page.name}.js"></script>
 
   return pageRaw;
 }
 
 /**
  *
- * @param {import('@/helpers/types').InfinitelyFonts} fonts
+ * @param {import('@/helpers/types').Project} projectData
  */
-function buildFontFaces(fonts) {
-  const values = Object.values(fonts)
-    .map((font) =>
-      defineFontFace({
-        family: font.name,
-        url: font.isCDN
-          ? `url("${font.url}")`
-          : `url("../${
-              font.path.startsWith("/") ? font.path.replace("/", "") : font.path
-            }")`,
-      }),
-    )
+function buildFontFaces(projectData) {
+  const fontEntries = Object.entries(projectData?.fonts || {}).filter(
+    ([, font]) => Boolean(font),
+  );
+  const wp_meta =
+    projectData?.wp_meta || projectData?.wpMeta || projectData?.wp_meta_init || {};
+
+  const values = fontEntries
+    .map(([key, font]) => {
+      const absoluteUrl = font.isCDN
+        ? font.url || font.source_url || font.fileUrl
+        : font.source_url || font.url || font.fileUrl;
+      const proxiedUrl = getWpFontProxyUrl(absoluteUrl, wp_meta);
+      const relativePath = String(font.path || "").replace(/^\/+/, "");
+      const source = relativePath
+        ? `url("../${relativePath}")`
+        : proxiedUrl
+          ? `url("${proxiedUrl}")`
+          : `url("")`;
+
+      return defineFontFace({
+        family: getFontFamilyAliases(font, key),
+        url: source,
+        weight: font.weight,
+        style: font.style,
+      });
+    })
     .join("\n\n\n");
 
   return new Blob([values], { type: "text/css" });

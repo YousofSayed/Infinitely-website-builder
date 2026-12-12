@@ -15,6 +15,28 @@ import { useRecoilValue, useSetRecoilState } from "recoil";
 import { getProjectSettings } from "@/helpers/functions";
 import { useProjectSettings } from "@/hooks/useProjectSettings";
 
+const mcpScopeFromModal = (modalData) => {
+  // Titles are often React elements; only primitives are safe as attributes.
+  // Visible titles are intentionally excluded: scopes must not change when
+  // copy changes or when a title is a React element.
+  const candidates = [
+    modalData?.mcpId,
+    modalData?.id,
+    modalData?.modalId,
+    modalData?.name,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" || typeof candidate === "number") {
+      const text = String(candidate).replace(/\s+/g, " ").trim().slice(0, 80);
+      if (text) {
+        const stable = text.replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80);
+        return stable || "modal";
+      }
+    }
+  }
+  return "modal";
+};
+
 export const CustomModals = () => {
   const editor = useEditorMaybe();
   const modalData = useRecoilValue(modalDataState);
@@ -22,6 +44,7 @@ export const CustomModals = () => {
   const [isClose, setClose] = useState(false);
   const [modalProps, setModalProps] = useState({});
   const [projectSettings, setProjectSetting] = useProjectSettings();
+  const modalScope = mcpScopeFromModal(modalData);
 
   useLayoutEffect(() => {
     if (!editor) return;
@@ -31,8 +54,10 @@ export const CustomModals = () => {
     editor.Storage.setAutosave(false);
     const wrapper = editor.getWrapper();
     const body = editor.Canvas.getBody();
+    if(!body) return;
     const isOutLine = body.classList.contains("gjs-dashed");
 
+    if(!wrapper.getEl())return;
     wrapper.getEl().classList.add(`inf-stop-all-animations`);
     isOutLine && body.classList.remove("gjs-dashed");
     editor.clearDirtyCount();
@@ -54,6 +79,10 @@ export const CustomModals = () => {
     <Portal container={document.querySelector("#root")}>
       <section
         id="main-modal"
+        data-mcp-active-modal=""
+        role="dialog"
+        aria-label={modalScope}
+        data-mcp-scope={modalScope}
         onClick={(ev) => {
           if (ev.target === ev.currentTarget) {
             editor.Commands.run("close:custom:modal");
@@ -96,6 +125,7 @@ export const CustomModals = () => {
                   {Icons.fullscreen({ fill: "white", height: 17, width: 17 })}
                 </button> */}
                 <button
+                  data-mcp-control="modal.close"
                   onClick={(ev) => {
                     addClickClass(ev.currentTarget, "click");
                     editor.Commands.run("close:custom:modal");

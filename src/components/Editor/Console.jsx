@@ -1,4 +1,5 @@
 import { consoleLogs, consoleLogsNotification } from "@/helpers/atoms";
+import { clearConsoleLogs } from "@/desktop/mcpConsoleRegistry";
 import React, { useEffect, useRef, useState, useMemo } from "react";
 import { useRecoilState } from "recoil";
 import { ShowIf } from "@/components/ShowIf";
@@ -21,7 +22,10 @@ export const Console = () => {
   const [autoScroll, setAutoScroll] = useState(true);
   const scrollRef = useRef(null);
 
-  const clearLogs = () => setLogs([]);
+  const clearLogs = () => {
+    clearConsoleLogs();
+    setLogs([]);
+  };
 
   // Just filter. Do not map or rebuild the data array!
   const formattedLogs = useMemo(() => {
@@ -53,8 +57,11 @@ export const Console = () => {
   ];
 
   return (
-    <main className="h-full w-full flex flex-col bg-surface-secondary rounded-lg overflow-hidden border border-surface-tertiary shadow-xl">
-      <header className="flex  justify-between gap-2 p-2 border-b border-surface-tertiary bg-surface-tertiary/40 backdrop-blur-sm">
+    <main
+      data-mcp-scope="console"
+      className="h-full w-full flex flex-col bg-surface-secondary rounded-lg overflow-hidden border border-surface-tertiary shadow-xl"
+    >
+      <header className="flex  justify-between gap-2 p-2 border-b overflow-x-auto hideScrollBar border-surface-tertiary bg-surface-tertiary/40 backdrop-blur-sm">
         <div className="flex items-center gap-2 pl-1">
           <div className="w-2 h-2 rounded-full bg-brand-primary animate-pulse"></div>
           <MiniTitle className="!m-0 text-sm">Console</MiniTitle>
@@ -64,6 +71,7 @@ export const Console = () => {
           <div className="flex  bg-surface-secondary rounded-lg  border border-surface-tertiary">
             <button
               type="button"
+              data-mcp-control="console.filter.source.all"
               className={` px-2 py-1 text-[11px] rounded-md transition-all font-medium ${
                 filterSource === "all"
                   ? "bg-brand-primary text-white shadow-sm"
@@ -75,6 +83,7 @@ export const Console = () => {
             </button>
             <button
               type="button"
+              data-mcp-control="console.filter.source.editor"
               className={` px-2 py-1 text-[11px] rounded-md transition-all font-medium ${
                 filterSource === "editor"
                   ? "bg-purple-600 text-white shadow-sm"
@@ -86,6 +95,7 @@ export const Console = () => {
             </button>
             <button
               type="button"
+              data-mcp-control="console.filter.source.preview"
               className={` px-2 py-1 text-[11px] rounded-md transition-all font-medium ${
                 filterSource === "preview"
                   ? "bg-green-600 text-white shadow-sm"
@@ -98,6 +108,7 @@ export const Console = () => {
           </div>
 
           <select
+            data-mcp-control="console.filter.level"
             className="bg-surface-secondary text-slate-200 text-[11px] rounded-lg px-2 py-1.5 border border-surface-tertiary focus:outline-none focus:ring-1 focus:ring-brand-primary font-medium cursor-pointer"
             value={filterLevel}
             onChange={(e) => setFilterLevel(e.target.value)}
@@ -110,6 +121,7 @@ export const Console = () => {
           </select>
 
           <SmallButton
+            data-mcp-control="console.clear"
             tooltipTitle="Clear console"
             className="!bg-[crimson]/80 hover:!bg-[crimson] p-1.5 border border-[crimson]/50"
             tooltipClassName="!bg-[crimson]"
@@ -159,6 +171,7 @@ export const Console = () => {
           {() => (
             <ConsoleFeed
               logs={formattedLogs}
+              logGrouping={true}
               variant="dark"
               styles={{
                 PADDING: `.4rem`,
@@ -178,6 +191,7 @@ export const Console = () => {
 
         <button
           type="button"
+          data-mcp-control="console.autoScroll"
           className={`flex items-center gap-1.5 px-2 py-1 rounded transition-colors ${autoScroll ? "text-brand-primary" : "hover:text-slate-200"}`}
           onClick={() => setAutoScroll(!autoScroll)}
         >

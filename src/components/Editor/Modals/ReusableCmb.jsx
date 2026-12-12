@@ -227,6 +227,7 @@ export const ReusableCmb = () => {
     <main className="flex flex-col gap-3 fit-modal auto-animate">
       <header className="flex gap-2 justify-between">
         <Input
+          data-mcp-control="templateCreator.name"
           // autoFocus={true}
           className="w-full bg-surface-tertiary"
           placeholder="Name"
@@ -244,6 +245,7 @@ export const ReusableCmb = () => {
           value={newProps.ctg}
         /> */}
         <Button
+        data-mcp-control="templateCreator.save"
         className="h-auto font-semibold"
           onClick={(ev) => {
             save();

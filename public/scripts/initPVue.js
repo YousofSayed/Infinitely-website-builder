@@ -6,8 +6,6 @@ const pVuew = PetiteVue;
 const createApp = () =>
   PetiteVue.createApp({
     $delimiters: ["${", "}"],
-    // location:routerLocation,
-    // navigate,
   });
 // FIX 1: Delimiters MUST be exactly two strings.
 const app = createApp();

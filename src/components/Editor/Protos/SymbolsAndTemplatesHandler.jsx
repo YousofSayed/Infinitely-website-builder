@@ -74,6 +74,7 @@ export const SymbolsAndTemplatesHandler = ({
   const [loading, setLoading] = useState(true);
   const wp_type =
     type === "symbol" ? "inf_symbols" : type === "template" ? "inf_blocks" : "";
+  const mcpPrefix = type === "symbol" ? "symbolsManager" : "templatesManager";
   const {
     data: symbolsOrTemplates,
     isLoading: isSymbolsOrTemplatesLoading,
@@ -112,6 +113,12 @@ export const SymbolsAndTemplatesHandler = ({
       };
     }
   };
+
+  const mcpItemId = (symbol) =>
+    String(getSymbolIdHandler(symbol)?.symbol_id || symbol?.id || "current")
+      .replace(/[^A-Za-z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 80) || "current";
 
   useEffect(() => {
     doInWordpressAsync(async () => {
@@ -406,6 +413,7 @@ export const SymbolsAndTemplatesHandler = ({
       >
         <header className="flex items-center  rounded-lg  gap-2">
           <Input
+            data-mcp-control={`${mcpPrefix}.search`}
             type="search"
             placeholder="Search..."
             className="bg-surface-tertiary w-full"
@@ -415,6 +423,7 @@ export const SymbolsAndTemplatesHandler = ({
           />
 
           <SmallButton
+            data-mcp-control={`${mcpPrefix}.deleteAll`}
             disabled={isDeleting}
             onClick={() => {
               deleteAll();
@@ -426,6 +435,7 @@ export const SymbolsAndTemplatesHandler = ({
           </SmallButton>
 
           <SmallButton
+            data-mcp-control={`${mcpPrefix}.exportAll`}
             onClick={() => {
               exportAll();
             }}
@@ -469,6 +479,7 @@ export const SymbolsAndTemplatesHandler = ({
                 <section className="flex gap-2">
                   {showDeleteBtn && (
                     <SmallButton
+                      data-mcp-control={`${mcpPrefix}.item.${mcpItemId(symbol)}.delete`}
                       disabled={isDeleting}
                       title={"delete"}
                       tooltipClassName="bg-[crimson!important]"
@@ -487,6 +498,7 @@ export const SymbolsAndTemplatesHandler = ({
 
                   {showDownloadBtn && (
                     <SmallButton
+                      data-mcp-control={`${mcpPrefix}.item.${mcpItemId(symbol)}.export`}
                       title={"export as json"}
                       className="p-1 bg-surface-secondary hover:bg-brand-primary transition-all"
                       onClick={() => {
@@ -528,6 +540,7 @@ export const SymbolsAndTemplatesHandler = ({
                 <section className="flex gap-2">
                   {showDeleteBtn && (
                     <SmallButton
+                      data-mcp-control={`${mcpPrefix}.item.${mcpItemId(symbol)}.delete`}
                       disabled={isDeleting}
                       title={"delete"}
                       tooltipClassName="bg-[crimson!important]"
@@ -546,6 +559,7 @@ export const SymbolsAndTemplatesHandler = ({
 
                   {showDownloadBtn && (
                     <SmallButton
+                      data-mcp-control={`${mcpPrefix}.item.${mcpItemId(symbol)}.export`}
                       title={"export as json"}
                       className="p-1 bg-surface-secondary hover:bg-brand-primary transition-all"
                       onClick={() => {

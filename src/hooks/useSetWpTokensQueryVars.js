@@ -13,6 +13,7 @@ export const useSetWpTokensQueryVars = () => {
     if (!editor) return;
     const callback = () => {
       setTokensVars(getTokensQueryVars());
+      console.log('wow');
     };
     editor.on(InfinitelyEvents.tokens.update, callback);
     editor.onReady(callback);

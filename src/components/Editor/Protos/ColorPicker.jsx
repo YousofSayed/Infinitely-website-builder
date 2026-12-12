@@ -20,7 +20,7 @@ import Portal from "@/components/Editor/Portal";
 import { autoUpdate, useFloating } from "@floating-ui/react";
 
 export const ColorPicker = memo(
-  ({ color = "", setColor, onEffect = (_1, _2) => {} }) => {
+  ({ color = "", setColor, onEffect = (_1, _2) => {}, mcpControlId }) => {
     const [showHexColor, setShowHexColor] = useState(false);
     const [savedColors, setSavedColors] = useState([]);
     const [animate] = useAutoAnimate();
@@ -103,6 +103,7 @@ export const ColorPicker = memo(
       >
         <button
           ref={refs.setReference}
+          data-mcp-control={mcpControlId}
           className="w-[30px] h-[30px] shadow-md shadow-gray-950 rounded-lg border-[2.3px] border-border-default bg-surface-secondary cursor-pointer"
           onClick={(ev) => {
             ev.stopPropagation();

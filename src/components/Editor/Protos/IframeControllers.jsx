@@ -19,10 +19,7 @@ import {
   zoomValueState,
 } from "@/helpers/atoms";
 import { cleanMotions, filterMotionsByPage } from "@/helpers/bridge";
-import {
-  killAllGsapMotions,
-  runAllGsapMotions,
-} from "@/helpers/customEvents";
+import { killAllGsapMotions, runAllGsapMotions } from "@/helpers/customEvents";
 import {
   doInWordpressAsync,
   getProjectData,
@@ -38,9 +35,10 @@ import React, { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import { useRecoilState, useSetRecoilState } from "recoil";
+import { isFunction } from "lodash";
 
-// 
-// 
+//
+//
 
 export const IframeControllers = () => {
   const editor = useEditorMaybe();
@@ -67,7 +65,7 @@ export const IframeControllers = () => {
   const [reloadRequired, setReloadRequired] = useState(false);
   const redoTimeoutRef = useRef();
   const undoTimeoutRef = useRef();
-const [showsComponents, setShowsComponents] = useRecoilState(
+  const [showsComponents, setShowsComponents] = useRecoilState(
     showComponentsInLeftPanelState,
   );
   useEffect(() => {
@@ -80,22 +78,30 @@ const [showsComponents, setShowsComponents] = useRecoilState(
      * @param {KeyboardEvent} ev
      */
     const callback = (ev) => {
-      const isUndo = (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z";
-      const isRedo = (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "y";
-
+      const isUndo =
+        (ev.ctrlKey || ev.metaKey || ev.shiftKey) &&
+        !ev.altKey &&
+        ev.key.toLowerCase() === "z";
+      const isRedo =
+        (ev.ctrlKey || ev.metaKey || ev.shiftKey) &&
+        !ev.altKey &&
+        ev.key.toLowerCase() === "y";
+      const isNeedToActionRequired =
+        (ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.shiftKey;
       // If in an input/textarea/contenteditable, allow native undo
       const active = document.activeElement;
       const isTextInput =
         active.tagName === "INPUT" ||
         active.tagName === "TEXTAREA" ||
-        active.isContentEditable;
+        active.isContentEditable ||
+        active.role === "textbox";
+      console.log("active : ", active, isTextInput, isNeedToActionRequired);
 
-      console.log("active : ", active);
-
-      if (isTextInput) {
+      if (isTextInput || isNeedToActionRequired) {
         // ✅ Allow browser native undo/redo in inputs but keep focus
         // prevent GrapesJS or other listeners from stealing it
-
+        // active.click();
+        // alert("isTextInput");
         return;
       }
 
@@ -157,7 +163,8 @@ const [showsComponents, setShowsComponents] = useRecoilState(
    */
   const undo = (ev) => {
     // editor.runCommand("core:undo");
-    if (Object.values(shows).includes(true)) {
+    if (window.panelsUndo) return;
+    if (Object.values(shows).includes(true) && isFunction(window.undo)) {
       window.undo();
       console.log("undoo ", window.undo);
 
@@ -172,7 +179,8 @@ const [showsComponents, setShowsComponents] = useRecoilState(
    */
   const redo = (ev) => {
     // editor.runCommand("core:redo");
-    if (Object.values(shows).includes(true)) {
+    if (window.panelsRedo) return;
+    if (Object.values(shows).includes(true) && isFunction(window.redo)) {
       window.redo();
       console.log("redoo ", window.redo);
 
@@ -189,22 +197,31 @@ const [showsComponents, setShowsComponents] = useRecoilState(
   };
 
   const setComponentsView = () => {
-    editor.runCommand("ui:outline");
+    // editor.runCommand("ui:outline");
+    const isPreviewActive = editor.Commands.isActive("core:preview");
+    isPreviewActive ? editor.stopCommand("core:preview") : editor.runCommand("core:preview");
+    // editor.runCommand('core:preview' , {})
+    // editor.stopCommand("core:preview");
   };
 
   const emitZoomValue = (decrease = false) => {
-    // editorObserver.unobserve(editor.getContainer());
-    // console.log('editor resizer observer : ', editorObserver);
-    editor.getContainer().setAttribute('zooming' , true);
-    let value = editor.getContainer().style.zoom;
-    value = decrease ? +value - 0.1 : +value + 0.1;
-    editor.getContainer().style.zoom = value;
+    const container = editor.getContainer();
+    if (!container) return;
+
+    const current = Number.parseFloat(container.style.zoom || "1") || 1;
+    const next = Math.min(
+      3,
+      Math.max(0.1, Number((current + (decrease ? -0.1 : 0.1)).toFixed(2))),
+    );
+
+    // Keep a manual zoom from being replaced by the next zoom-to-fit.
+    editor.trigger(InfinitelyEvents.devices.update_zoom, { value: true });
+
+    container.setAttribute("zooming", true);
+    container.style.zoom = String(next);
     editorContainerInstance.emit(InfinitelyEvents.editorContainer.update, {
-      value,
+      value: next,
     });
-    // setTimeout(()=>{
-    //    editorObserver.observe(editor.getContainer() , {box:'device-pixel-content-box'});
-    // })
   };
 
   return (
@@ -239,7 +256,6 @@ const [showsComponents, setShowsComponents] = useRecoilState(
         className="shrink-0"
         onClick={() => {
           emitZoomValue();
-       
         }}
         title="zoom in"
         // isObjectParamsIcon
@@ -248,7 +264,7 @@ const [showsComponents, setShowsComponents] = useRecoilState(
         fillObjectIconOnHover
         fillObjIconStroke={false}
         isObjectParamsIcon
-      // hover={false}
+        // hover={false}
       >
         {Icons.zoomIn({ height: `100%`, width: 22 })}
       </Li>
@@ -257,7 +273,6 @@ const [showsComponents, setShowsComponents] = useRecoilState(
         className="shrink-0"
         onClick={() => {
           emitZoomValue(true);
-          
         }}
         title="zoom out"
         // isObjectParamsIcon
@@ -266,7 +281,7 @@ const [showsComponents, setShowsComponents] = useRecoilState(
         fillObjectIconOnHover
         fillObjIconStroke={false}
         isObjectParamsIcon
-      // hover={false}
+        // hover={false}
       >
         {Icons.zoomOut({ height: `100%`, width: 22 })}
       </Li>
@@ -313,21 +328,24 @@ const [showsComponents, setShowsComponents] = useRecoilState(
 
       <Li
         // refForward={redoRef}
-        onClick={async () => {
-          // cleanMotions()
-          // console.log("motions : ", await cleanMotions(projectData.motions, projectData.pages),);
-          const projectData = await getProjectData();
-          const pageName = localStorage.getItem(current_page_id);
-          const motions = filterMotionsByPage(
-            await cleanMotions(projectData.motions, projectData.pages, {
-              [pageName]: editor.getWrapper().getInnerHTML({ withProps: true }),
-            }),
-            pageName,
-          );
-          console.log("motions : ", motions);
-          // killAllGsapMotions(motions);
-          runAllGsapMotions(motions);
-          editor.gsapRunning = true;
+        onClick={() => {
+          // Let the click/hover/outline paint BEFORE the heavy prep work.
+          requestAnimationFrame(() => setTimeout(async () => {
+            try {
+              const projectData = await getProjectData();
+              const pageName = localStorage.getItem(current_page_id);
+              const motions = filterMotionsByPage(
+                await cleanMotions(projectData.motions, projectData.pages, {
+                  [pageName]: editor.getWrapper().getInnerHTML({ withProps: true }),
+                }),
+                pageName,
+              );
+              runAllGsapMotions(motions);
+              editor.gsapRunning = true;
+            } catch (err) {
+              console.error("[gsap] run-all prep failed", err);
+            }
+          }, 0));
         }}
         title="Run All Motions"
         fillIcon
@@ -340,19 +358,24 @@ const [showsComponents, setShowsComponents] = useRecoilState(
 
       <Li
         // refForward={redoRef}
-        onClick={async () => {
-          const projectData = await getProjectData();
-          const pageName = localStorage.getItem(current_page_id);
-          const motions = filterMotionsByPage(
-            await cleanMotions(projectData.motions, projectData.pages, {
-              [pageName]: editor.getWrapper().getInnerHTML({ withProps: true }),
-            }),
-            pageName,
-          );
-          console.log("filterd motions : ", motions);
-
-          killAllGsapMotions(motions);
-          editor.gsapRunning = false;
+        onClick={() => {
+          // Let the click/hover/outline paint BEFORE the heavy prep work.
+          requestAnimationFrame(() => setTimeout(async () => {
+            try {
+              const projectData = await getProjectData();
+              const pageName = localStorage.getItem(current_page_id);
+              const motions = filterMotionsByPage(
+                await cleanMotions(projectData.motions, projectData.pages, {
+                  [pageName]: editor.getWrapper().getInnerHTML({ withProps: true }),
+                }),
+                pageName,
+              );
+              killAllGsapMotions(motions);
+              editor.gsapRunning = false;
+            } catch (err) {
+              console.error("[gsap] kill-all prep failed", err);
+            }
+          }, 0));
         }}
         title="Kill All Motions"
         fillIcon
@@ -379,7 +402,8 @@ const [showsComponents, setShowsComponents] = useRecoilState(
 
       <Li
         onClick={setComponentsView}
-        title="outline elements"
+        title="َQuick view"
+        // title="outline elements"
         className="shrink-0"
         icon={Icons.square}
         justHover={true}
@@ -425,11 +449,12 @@ const [showsComponents, setShowsComponents] = useRecoilState(
       <Li
         className="shrink-0"
         onClick={async (ev) => {
-       
           // editor.off();
           // editor.load();
           // editor.destroy();
-          editor.trigger(InfinitelyEvents.storage.loadStart);
+          if(editor.infStore) return toast.warn(<ToastMsgInfo msg={`Please wait until store is saved...`} />);
+          if(editor.infLoading) return toast.warn(<ToastMsgInfo msg={`Please wait until store is saved...`} />);
+          // editor.trigger(InfinitelyEvents.storage.loadStart);
           setTimeout(() => {
             // location.replace(location.href);
             // reloadInfinitely();

@@ -17,7 +17,7 @@ import { useAutoAnimate } from "@formkit/auto-animate/react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { cloneDeep, random } from "lodash";
 import { For } from "million/react";
-import React, { memo, useEffect, useState } from "react";
+import React, { memo, useEffect, useRef, useState } from "react";
 import { VirtuosoGrid } from "react-virtuoso";
 import { useRecoilState, useSetRecoilState } from "recoil";
 
@@ -27,13 +27,41 @@ export const Projects = () => {
   const [showLoader, setShowLoader] = useState(true);
   const [dbProjects, setDbProjects] = useRecoilState(projectState);
   const [animtedRef] = useAutoAnimate();
-  useLiveQuery(async () => {
-    const res = await db.projects.toArray();
-    console.log("res : ", res);
+  const refreshTimer = useRef(null);
 
-    setShowLoader(false);
-    setDbProjects(res);
-    // return res;
+  // PERFORMANCE: `useLiveQuery` re-runs its query on EVERY write of the
+  // `projects` table. Leaving a big project writes that table (the autosave
+  // of the project you just left, the screenshot timestamp, ...), and every
+  // re-run read ALL project records - including the big one - and
+  // deserialized them on the main thread. That is what made leaving a big
+  // project feel slow.
+  //
+  // The refresh is now debounced: a burst of writes costs ONE read.
+  //
+  // The cheap `count()` read is what makes this live query work at all:
+  // Dexie only re-runs a live query when one of the TABLES it has actually
+  // read gets written to. The real read happens inside the debounce timer,
+  // outside of the live query scope, so without this tracked read Dexie
+  // would never notice a write and the list would stay stale until the
+  // workspace was reloaded. `count()` is observed as the FULL range of the
+  // primary key, so ANY write to `projects` wakes the query up - including
+  // the writes that happen inside the worker (Dexie propagates them between
+  // contexts through a BroadcastChannel).
+  useLiveQuery(async () => {
+    await db.projects.count();
+
+    if (refreshTimer.current) clearTimeout(refreshTimer.current);
+
+    refreshTimer.current = setTimeout(async () => {
+      refreshTimer.current = null;
+
+      const res = await db.projects.toArray();
+
+      setShowLoader(false);
+      setDbProjects(res);
+    }, 350);
+
+    return undefined;
   });
 
   useEffect(() => {
@@ -41,6 +69,11 @@ export const Projects = () => {
 
     return () => {
       destroyProjectsImagesObserver();
+
+      if (refreshTimer.current) {
+        clearTimeout(refreshTimer.current);
+        refreshTimer.current = null;
+      }
     };
   }, []);
 

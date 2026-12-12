@@ -62,6 +62,19 @@ import { useRecoilState, useRecoilValue } from "recoil";
 import { Icons } from "@/components/Icons/Icons";
 import { inf_class_name } from "@/constants/shared";
 
+// CSS property ids are derived from the category and metadata cssProp value,
+// never from the visible label or virtualized list index.
+const mcpStyleKey = (value) =>
+  String(value ?? "")
+    .replace(/[^A-Za-z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 80) || "value";
+const stylePropId = (category, cssProp) => {
+  const props = Array.isArray(cssProp) ? cssProp : [cssProp];
+  const names = props.map(mcpStyleKey).sort().join("_") || "value";
+  return `style.property.${mcpStyleKey(category)}.${names}`;
+};
+
 const SelectElementToStyle = () => (
   <h1 className="text-slate-400 custom-font-size text-center animate-pulse capitalize font-semibold bg-surface-secondary rounded-lg p-2">
     Select element to style
@@ -193,7 +206,12 @@ const StyleAccordion = () => {
     <Accordion>
       {/* <For each={Object.entries(filteredStyles)}> */}
       {Object.entries(filteredStyles).map(([key, styles], i) => (
-        <AccordionItem key={i} title={key} notify={notifires[key]}>
+        <AccordionItem
+          key={i}
+          title={key}
+          notify={notifires[key]}
+          mcpControlId={`style.category.${mcpStyleKey(key)}`}
+        >
           <ErrorBoundary fallbackRender={SelectElementToStyle}>
             <section
               className="flex flex-col gap-1 w-full  bg-surface-secondary rounded-lg animate-go-to auto-animate"
@@ -311,6 +329,7 @@ const StyleAccordion = () => {
                     {type == "property" && (
                       <Property
                         cssProp={cssProp}
+                        mcpControlId={`${stylePropId(key, cssProp)}.input`}
                         label={title}
                         placeholder={placeholder || title}
                         special={special}
@@ -319,6 +338,7 @@ const StyleAccordion = () => {
                     {type == "select" && (
                       <SelectStyle
                         cssProp={cssProp}
+                        mcpControlId={`${stylePropId(key, cssProp)}.select`}
                         label={title}
                         placeholder={placeholder || title}
                         keywords={keywords}
@@ -329,11 +349,13 @@ const StyleAccordion = () => {
                       <Color
                         label={title}
                         cssProp={cssProp}
+                        mcpControlId={`${stylePropId(key, cssProp)}.color`}
                         placeholder={placeholder || title}
                       />
                     )}
                     {type == "directions" && (
                       <DirectionsModel
+                        mcpControlId={`${stylePropId(key, cssProp)}.direction`}
                         tProp={directions.tProp}
                         rProp={directions.rProp}
                         bProp={directions.bProp}
@@ -343,6 +365,7 @@ const StyleAccordion = () => {
                     {type == "multi-choice" && (
                       <MultiChoice
                         cssProp={cssProp}
+                        mcpControlId={`${stylePropId(key, cssProp)}.choice`}
                         choices={choices}
                         label={title}
                       />
@@ -350,6 +373,7 @@ const StyleAccordion = () => {
                     {type == "multi-function-prop" && (
                       <MultiFunctionProp
                         cssProp={cssProp}
+                        mcpControlId={`${stylePropId(key, cssProp)}.function`}
                         placeholder={placeholder || title}
                         keywords={keywords}
                         units={units}
@@ -358,6 +382,7 @@ const StyleAccordion = () => {
                     {type == "multi-values-for-single-prop" && (
                       <AddMultiValuestoSingleProp
                         cssProp={cssProp}
+                        mcpControlId={`${stylePropId(key, cssProp)}.values`}
                         label={title}
                         keywords={keywords}
                         placeholder={placeholder || title}
@@ -488,7 +513,9 @@ export const StyleAside = ({ className }) => {
       } else {
         setMediaCondTitle("");
       }
-      console.log(`From settingGlobalRuleTitle`, title || "undefined");
+      // NOTE: the old code logged the title here on every selection change
+      // (and this effect runs for every rule update). Logging on the
+      // selection path is a real cost in the editor, so it is gone.
     };
 
     settingGlobalRuleTitle();
@@ -510,6 +537,7 @@ export const StyleAside = ({ className }) => {
       setNotifyStates(false);
       return;
     }
+
     if (!editor.getSelected()) {
       setNotifyStates(false);
       return;
@@ -522,13 +550,7 @@ export const StyleAside = ({ className }) => {
       selector,
     );
 
-    // for (const rule of cmpRules) {
-    //   console.log(`seco : `  , rule.states && currentSelector && rule.rule.startsWith(currentSelector));
-
-    //   if (rule.states && currentSelector && rule.rule.startsWith(currentSelector)) {
-    //     return;
-    //   }
-    // }
+    
     setNotifyStates(
       cmpRules.some(
         (rule) =>
@@ -616,7 +638,8 @@ export const StyleAside = ({ className }) => {
     <section
       // key={key}
       // ref={animateRef}
-      className="flex flex-col w-full h-full gap-2 mt-2 animate-go-to will-change-[transform,opacity] auto-animate"
+      data-mcp-scope="styles"
+      className="flex flex-col w-full h-full max-h-full overflow-y-auto hideScrollBar gap-2 animate-go-to will-change-[transform,opacity] auto-animate"
     >
       {!showsComponents.animationsBuilder && !showsComponents.stylesBuilder && (
         <section className="flex gap-2">
@@ -631,6 +654,7 @@ export const StyleAside = ({ className }) => {
           </FitTitle>
 
           <SmallButton
+            data-mcp-control="styles.deleteRule"
             className="hover:bg-[crimson!important] bg-surface-tertiary"
             showTooltip
             tooltipTitle="Delete Current Rule"
@@ -645,6 +669,7 @@ export const StyleAside = ({ className }) => {
           <OptionsButton className="w-[35p] h-full bg-surface-tertiary">
             <section className="flex flex-col items-center gap-3">
               <SmallButton
+                data-mcp-control="styles.copy"
                 className="h-[35px]"
                 showTooltip
                 tooltipTitle="Copy Styles"
@@ -655,6 +680,7 @@ export const StyleAside = ({ className }) => {
                 {Icons.copy({ fill: "white" })}
               </SmallButton>
               <SmallButton
+                data-mcp-control="styles.paste"
                 className="h-[35px]"
                 showTooltip
                 tooltipTitle="Paste Styles"
@@ -673,11 +699,20 @@ export const StyleAside = ({ className }) => {
         {!showsComponents.animationsBuilder &&
           !showsComponents.stylesBuilder && (
             <Accordion>
-              <AccordionItem title={"classes"} notify={notifyClasses}>
+              <AccordionItem
+                title={"classes"}
+                notify={notifyClasses}
+                mcpControlId="styles.category.classes"
+              >
                 {showClasses ? <SelectClass /> : null}
               </AccordionItem>
 
-              <AccordionItem key={2} title={"states"} notify={notifyStates}>
+              <AccordionItem
+                key={2}
+                title={"states"}
+                notify={notifyStates}
+                mcpControlId="styles.category.states"
+              >
                 <SelectState />
               </AccordionItem>
             </Accordion>

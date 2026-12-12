@@ -67,11 +67,11 @@ export function wp_get_post_id() {
 }
 
 //createRestartableAsync
-export const wp_save_editor_scripts = async () => {
+export const wp_save_editor_scripts = async (projectSettingsValue) => {
   const projectId = getProjectId();
   const projectData = await getProjectData();
   const wp_post = getWpPageConfig();
-  const { projectSettings } = getProjectSettings();
+  const  projectSettings  = projectSettingsValue ||  getProjectSettings().projectSettings;
   const isProjectSettingsChanged = true;
   // JSON.stringify(projectData.projectSetting) !==
   // JSON.stringify(projectSettings);

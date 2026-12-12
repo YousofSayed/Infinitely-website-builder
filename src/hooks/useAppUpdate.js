@@ -1,153 +1,84 @@
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { electronApi } from "@/utils/electronApi";
 
-import { useCallback, useEffect, useState } from "react";
+
+let updateState = {
+  status: "idle",
+  update: null,
+  progress: 0,
+  error: "",
+};
+let listeners = new Set();
+
+function subscribe(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function getSnapshot() {
+  return updateState;
+}
+
+function setState(newState) {
+  updateState = { ...updateState, ...newState };
+  listeners.forEach((listener) => listener());
+}
+
+let isListenerRegistered = false;
 
 export function useAppUpdate({ enabled = true } = {}) {
-  const updater = window.electron?.electronUpdater;
-
-  const [status, setStatus] = useState("idle");
-  const [update, setUpdate] = useState(null);
-  const [progress, setProgress] = useState(0);
-  const [error, setError] = useState("");
-
-  const isUpdateAvailable =
-    status === "available" ||
-    status === "downloading" ||
-    status === "downloaded";
+  const updater = electronApi?.electronUpdater;
+  // Use useSyncExternalStore to share state across different components
+  const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   useEffect(() => {
-    if (!enabled || !updater) return;
+    if (!enabled || !updater || isListenerRegistered) return;
+    isListenerRegistered = true;
 
-    const cleanups = [
-      updater.onChecking?.(() => {
-        setStatus("checking");
-        setError("");
-      }),
+    updater.onChecking?.(() => setState({ status: "checking", error: "" }));
+    updater.onAvailable?.((info) => setState({ update: info, status: "available" }));
+    updater.onNotAvailable?.(() => setState({ update: null, status: "latest" }));
+    updater.onProgress?.((info) => setState({ progress: info?.percent || 0, status: "downloading" }));
+    updater.onDownloaded?.((info) => setState({ update: info, progress: 100, status: "downloaded" }));
+    updater.onError?.((info) => setState({ error: info?.message || "Failed to check for updates.", status: "error" }));
 
-      updater.onAvailable?.((info) => {
-        setUpdate(info);
-        setStatus("available");
-      }),
 
-      updater.onNotAvailable?.(() => {
-        setUpdate(null);
-        setStatus("latest");
-      }),
-
-      updater.onProgress?.((info) => {
-        setProgress(info?.percent || 0);
-        setStatus("downloading");
-      }),
-
-      updater.onDownloaded?.((info) => {
-        setUpdate(info);
-        setProgress(100);
-        setStatus("downloaded");
-      }),
-
-      updater.onError?.((info) => {
-        setError(info?.message || "Failed to check for updates.");
-        setStatus("error");
-      }),
-    ];
-
-    // Check automatically when entering the editor.
     updater.check();
-
-    return () => {
-      cleanups.forEach((cleanup) => cleanup?.());
-    };
-  }, [enabled]);
+  }, [enabled, updater]);
 
   const check = useCallback(async () => {
     if (!updater) return;
-
-    setStatus("checking");
-    setError("");
-
+    setState({ status: "checking", error: "", update: null, progress: 0 });
     await updater.check();
   }, [updater]);
 
   const download = useCallback(async () => {
     if (!updater) return;
-
-    setStatus("downloading");
-    setProgress(0);
-
+    setState({ status: "downloading", progress: 0 });
     await updater.download();
   }, [updater]);
 
   const install = useCallback(async () => {
     if (!updater) return;
-
+    setState({ status: "installing" });
     await updater.install();
   }, [updater]);
 
+  const isUpdateAvailable =
+    state.status === "available" ||
+    state.status === "downloading" ||
+    state.status === "downloaded" ||
+    state.status === "installing";
+
   return {
-    status,
-    update,
-    progress,
-    error,
-
+    status: state.status,
+    update: state.update,
+    progress: state.progress,
+    error: state.error,
     isUpdateAvailable,
-
     check,
     download,
     install,
-
     isDesktop: !!updater,
   };
 }
-
-
-
-// import { useState } from "react";
-// import { useAppUpdate } from "@/hooks/useAppUpdate";
-// import UpdateDialog from "@/components/UpdateDialog";
-
-// export default function Editor() {
-//   const [showUpdateDialog, setShowUpdateDialog] = useState(false);
-
-//   const {
-//     update,
-//     status,
-//     isUpdateAvailable,
-//   } = useAppUpdate();
-
-//   return (
-//     <>
-//       {/* Your existing editor */}
-
-//       <button
-//         onClick={() => setShowUpdateDialog(true)}
-//         className="relative"
-//         title={
-//           isUpdateAvailable
-//             ? `Update available: v${update?.version}`
-//             : "Check for updates"
-//         }
-//       >
-//         {/* Your update icon */}
-//         <span>↻</span>
-
-//         {isUpdateAvailable && (
-//           <span
-//             className="
-//               absolute
-//               -right-1
-//               -top-1
-//               h-2
-//               w-2
-//               rounded-full
-//               bg-blue-500
-//             "
-//           />
-//         )}
-//       </button>
-
-//       <UpdateDialog
-//         open={showUpdateDialog}
-//         onClose={() => setShowUpdateDialog(false)}
-//       />
-//     </>
-//   );
-// }

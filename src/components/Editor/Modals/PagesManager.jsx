@@ -25,6 +25,7 @@ import {
   getWpPageConfig,
   isNormal,
   isWordpress,
+  notifyLiveShareRefresh,
 } from "@/helpers/functions";
 import { opfs } from "@/helpers/initOpfs";
 import { dbPagesType, pagesType, refType } from "@/helpers/jsDocs";
@@ -74,6 +75,11 @@ export const PagesManager = () => {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [animatedRef] = useAutoAnimate();
+  const mcpPageId = (page) =>
+    String(page?.ID ?? page?.id ?? page?.name ?? "current")
+      .replace(/[^A-Za-z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 80) || "current";
 
   const {
     data: wpMetaPosts,
@@ -117,13 +123,13 @@ export const PagesManager = () => {
     });
   }, [searchValue]);
 
-  useNormal(() => {
-    // if (!editor) return;
-    const getPages = async () => {
-      setPages((await getProjectData()).pages);
-    };
-    getPages();
-  }, []);
+  // useNormal(() => {
+  //   // if (!editor) return;
+  //   const getPages = async () => {
+  //     setPages((await getProjectData()).pages);
+  //   };
+  //   getPages();
+  // }, );
 
   const [createPage, { isLoading: isCreatingPage }] = useBusyCallback(
     async (pageName = new String("")) => {
@@ -194,10 +200,19 @@ export const PagesManager = () => {
         await opfs.removeFiles(
           Object.values(page.pathes).map((path) => defineRoot(path)),
         );
+        // Generated preview files are separate from the editor source files.
+        // Remove them too so an in-place live-share refresh drops the page.
+        try {
+          const previewPath = pageName === "index" ? "index.html" : `pages/${pageName}.html`;
+          await opfs.removeFiles([defineRoot(previewPath)]);
+        } catch {
+          // Older projects may not have a generated file for this page yet.
+        }
         delete clone[pageName];
         await db.projects.update(projectId, {
           pages: clone,
         });
+        notifyLiveShareRefresh(projectId);
 
         toast.done(toastId);
         toast.success(<ToastMsgInfo msg={`Page removed successfully 👍`} />);
@@ -268,11 +283,21 @@ export const PagesManager = () => {
             const projectData = await getProjectData();
             const pages = await projectData.pages;
 
-            if (pages[parsed.name]) {
-              toast.error(
-                <ToastMsgInfo msg={`Page ${parsed.name} already exist 🙂`} />,
+            if (
+              pages[parsed.name] &&
+              parsed.pathes.html.endsWith(`${parsed.name}.html`) &&
+              parsed.pathes.css.endsWith(`${parsed.name}.css`) &&
+              parsed.pathes.js.endsWith(`${parsed.name}.js`)
+            ) {
+              const cnfrm = confirm(
+                `Page ${parsed.name} already exist, do you want to overwrite it ? 🤔`,
               );
-              continue;
+              if (!cnfrm) continue;
+              // toast.error(
+              //   <ToastMsgInfo msg={`Page ${parsed.name} already exist 🙂`} />,
+              // );
+
+              // continue;
             }
 
             // write files to opfs
@@ -450,7 +475,7 @@ export const PagesManager = () => {
 
   return (
     <section
-      className={`flex flex-col gap-3 h-full w-full  overflow-hidden m-auto animate-go-to`}
+      className={`flex flex-col gap-3 h-full w-full  overflow-hidden m-auto `}
       // ref={animatedRef}
     >
       <header
@@ -474,6 +499,7 @@ export const PagesManager = () => {
           search={search}
           className={`!bg-surface-secondary ${isNormal() ? "w-full" : "!w-[calc(100%-55px)]"}`}
           inputProps={{
+            "data-mcp-control": "pagesManager.search",
             className: "!bg-surface-secondary",
             value: searchValue,
           }}
@@ -489,6 +515,7 @@ export const PagesManager = () => {
         >
           <Normal>
             <Input
+              data-mcp-control="pagesManager.createName"
               className="bg-surface-secondary h-full w-full"
               placeholder="Page Name"
               value={pageName}
@@ -501,6 +528,7 @@ export const PagesManager = () => {
             />
 
             <SmallButton
+              data-mcp-control="pagesManager.create"
               disabled={isDisabled}
               tooltipTitle="Create page"
               className="bg-brand-primary"
@@ -513,6 +541,7 @@ export const PagesManager = () => {
           </Normal>
 
           <SmallButton
+            data-mcp-control="pagesManager.import"
             disabled={isDisabled}
             tooltipTitle="Upload pages"
             className="bg-brand-primary"
@@ -523,6 +552,7 @@ export const PagesManager = () => {
             {Icons.upload({ strokeColor: "white" })}
           </SmallButton>
           <input
+            data-mcp-control="pagesManager.importInput"
             ref={pagesInputUploader}
             type="file"
             hidden
@@ -580,6 +610,7 @@ export const PagesManager = () => {
 
                 <section className="flex  gap-2 p-2 shrink-0   bg-surface-secondary rounded-lg">
                   <SmallButton
+                    data-mcp-control={`pagesManager.page.${mcpPageId(page)}.delete`}
                     disabled={isDisabled}
                     title={
                       (page.name.toLowerCase() == "index" &&
@@ -604,11 +635,13 @@ export const PagesManager = () => {
                   <Hr />
 
                   <SmallButton
+                    data-mcp-control={`pagesManager.page.${mcpPageId(page)}.settings`}
                     className={`group h-full w-fit bg-transparent p-2 shrink-0  hover:bg-brand-primary `}
                     tooltipTitle="Settings"
                     onClick={() => {
                       doInNormal(() => {
                         sessionStorage.setItem(current_page_helmet, page.name);
+                        sessionStorage.setItem(current_wp_page_helmet_id, page.id);
                       });
 
                       doInWordpress(() => {
@@ -630,6 +663,7 @@ export const PagesManager = () => {
                   <Hr />
 
                   <SmallButton
+                    data-mcp-control={`pagesManager.page.${mcpPageId(page)}.export`}
                     className={`group h-full w-fit bg-transparent p-2 shrink-0 hover:bg-brand-primary `}
                     tooltipTitle="Download page"
                     onClick={async () => {

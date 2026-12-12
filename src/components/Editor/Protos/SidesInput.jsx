@@ -7,6 +7,7 @@ import { useRecoilValue } from "recoil";
 export const SidesInput = ({
   value,
   placeholder,
+  mcpControlId,
   cssProp,
   isCurrentELChange,
   specificDir,
@@ -26,6 +27,7 @@ export const SidesInput = ({
 
   return (
     <input
+      data-mcp-control={mcpControlId}
       value={value}
       placeholder={placeholder}
       onInput={(ev) => {

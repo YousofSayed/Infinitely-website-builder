@@ -18,20 +18,24 @@ export const editorKeymaps = (editor) => {
     prevent: true,
     force: true,
   });
+
   editor.Keymaps.add(
     "preview-shortcut",
     "ctrl+p, command+p",
     "toggle-preview",
     { prevent: true, force: true }
   );
+
   editor.Keymaps.add("outline-shortcut", "ctrl+o, command+o", "ui:outline", {
     prevent: true,
     force: true,
   });
+
   editor.Keymaps.add("gsap-run", "ctrl+g, command+g", "gsap:run-all", {
     prevent: true,
     force: true,
   });
+  
   editor.Keymaps.add("gsap-run", "ctrl+k, command+k", "gsap:kill-all", {
     prevent: true,
     force: true,

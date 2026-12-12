@@ -1,3 +1,5 @@
+import { electronApi } from "@/utils/electronApi";
+
 export const isDesktop =
   typeof window !== "undefined" &&
-  window.electron?.isDesktop === true;
+  electronApi?.isDesktop === true;

@@ -155,6 +155,8 @@ export type InfinitelyTrait = {
   stateProp: any;
   options: string[];
   ext: string;
+  attributeOnSwitchTrueValue:string;
+  attributeOnSwitchFalseValue:string;
   keywords:
     | string[]
     | (({ projectData }: { projectData: Project & WpProject }) => string[]);
@@ -232,6 +234,7 @@ export interface Interaction {
       attr_for_wp: Record<string, string>;
     };
   };
+  loop : boolean;
   // onInteractionSelected: (component: Component) => void;
   // onInteractionUnSelected: (component: Component) => void;
 }
@@ -781,10 +784,15 @@ export type LLMProvider =
   | "openai"
   | "google"
   | "anthropic"
+  | "openrouter"
   | "groq"
   | "ollama"
   | "xai"
-  | "deepseek";
+  | "deepseek"
+  | "nvidia"
+  | "opencode"
+  | "opencode-cli"
+  | "cerebras";
 
 export type AISettings = {
   defaultProvider: LLMProvider;
@@ -823,8 +831,11 @@ export interface Project {
   fonts: InfinitelyFonts;
   motions: { [key: string]: MotionType };
   apps: "Dropbox";
+  github_repo?: string;
   dropboxFileMeta?: DropBoxFileMeta;
   dbx_pull_requried?: boolean;
+  dbx_push_times : number;
+  dbx_pull_times : number; 
   interactions: InteractionsInDB;
   inited: boolean;
   installStates: {
@@ -1312,6 +1323,7 @@ export interface WpProject {
   fonts: InfinitelyFonts;
   motions: { [key: string]: MotionType };
   apps: "Dropbox";
+  github_repo?: string;
   dropboxFileMeta?: DropBoxFileMeta;
   dbx_pull_requried?: boolean;
   interactions: InteractionsInDB;
@@ -2332,3 +2344,141 @@ export interface ConsoleLog {
   error?: ConsoleLogError;
 }
 export type ConsoleLogs = ConsoleLog[];
+
+// ── REQUEST ──
+export interface SaveCodeRequest {
+  post_id: number;
+  meta: InfMetaState;
+  global: GlobalAssets;
+  save_state: SaveState;
+  helmet?: HelmetData; // Optional
+}
+
+// ── Nested Types ──
+
+type SaveState = "saved" | "before_save";
+
+interface InfMetaState {
+  css?: string;
+  html?: ComponentNode[];
+  js?: string;
+  motions?: string;
+  bodyAttributes?: Record<string, string | boolean | string[]>;
+  helmet?: InlineHelmet; // Legacy inline helmet (optional)
+  id?: number;
+  type?: string;
+  slug?: string;
+  rest_base?: string;
+  save_state?: SaveState;
+  need_publish_to_wp?: boolean;
+  [key: string]: any; // Allow extra keys
+}
+
+interface ComponentNode {
+  type?: string;
+  tagName?: string;
+  attributes?: Record<string, string | number | boolean>;
+  classes?: string[];
+  components?: ComponentNode[];
+  content?: string;
+  void?: boolean;
+  editable?: boolean;
+  [key: string]: any;
+}
+
+interface GlobalAssets {
+  js: string;
+  css: string;
+}
+
+interface HelmetData {
+  title?: string;
+  description?: string;
+  author?: string | number;
+  keywords?: string;
+  robots?: string;
+  template?: string | string[];
+  customMetaTags?: string;
+  logo?: string | File | null; // Can be URL string, File object, or null to delete
+  is_maintainance?: boolean;
+  preview_post_id?: number | null; // Only for inf_template posts
+}
+
+interface InlineHelmet {
+  title?: string;
+  description?: string;
+  author?: string;
+  keywords?: string;
+  robots?: string;
+  template?: string;
+  customMetaTags?: string;
+  logo?: string | null;
+  is_maintainance?: boolean;
+}
+
+// ── RESPONSE ──
+export interface SaveCodeResponse {
+  success: boolean;
+  post_id: number;
+  post_meta: InfMeta;
+  post_title: string;
+  post_link: string;
+  post_type: string;
+  global: GlobalAssets;
+}
+
+interface InfMeta {
+  saved?: InfMetaState;
+  before_save?: InfMetaState;
+  [key: string]: any;
+}
+
+export type PlanLimit = number | "unlimited";
+
+export type Plan = {
+  name: string;
+  slug: string;
+  price: number;
+  currency: string;
+  discount: number;
+  period: number;
+  periodType: "month" | "year";
+  description: string;
+  popular?: boolean;
+  projects: PlanLimit, 
+  features: {
+    tailwind_css: PlanLimit;
+    blocks: PlanLimit | string[];
+    styling: PlanLimit;
+    motions: PlanLimit;
+    interactions: PlanLimit;
+    pages: PlanLimit;
+    symbols: PlanLimit;
+    templates: PlanLimit;
+    rest_api_models: PlanLimit;
+    javascript_header_libraries: PlanLimit;
+    javascript_footer_libraries: PlanLimit;
+    css_header_libraries: PlanLimit;
+    animations: PlanLimit;
+    ai: PlanLimit;
+    themes: PlanLimit;
+    wordpress_queries: PlanLimit;
+    wordpress_conditions: PlanLimit;
+    fonts: PlanLimit;
+  };
+
+  integrations: {
+    wordpress: {
+      enabled: boolean;
+      times: PlanLimit;
+    };
+
+    dropbox: {
+      enabled: boolean;
+      times: PlanLimit;
+    };
+  };
+  
+   lemonSqueezyVariantId: null,
+};
+

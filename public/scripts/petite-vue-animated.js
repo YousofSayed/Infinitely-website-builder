@@ -1,3 +1,7 @@
+function hasOwn(object, key) {
+  return Object.prototype.hasOwnProperty.call(object, key);
+}
+
 function registerAutoAnimateDirective(app) {
   app.directive('auto-animate', function (ctx) {
     const el = ctx.el;
@@ -14,8 +18,6 @@ function registerAutoAnimateDirective(app) {
     } catch (e) {
       console.warn('auto-animate: bad config', e);
     }
-    console.log('config of auto animate is : ' , config);
-
     if (typeof autoAnimate === 'undefined') {
       console.error('auto-animate library not loaded');
       return;
@@ -23,9 +25,8 @@ function registerAutoAnimateDirective(app) {
 
     if(typeof config === 'boolean'){
       config ? autoAnimate(el) : null;
-      console.log('auto animate value is : ' , config);
       
-    }else if (isPlainObject(config) && (config.disrespectUserMotionPreference || config.duration || config.easing)) {
+    }else if (isPlainObject(config) && (config.disrespectUserMotionPreference || hasOwn(config, 'duration') || hasOwn(config, 'easing'))) {
       autoAnimate(el, config);
     } else if (isPlainObject(config)) {
       autoAnimate(el, (element, action, oldCoords, newCoords) => {

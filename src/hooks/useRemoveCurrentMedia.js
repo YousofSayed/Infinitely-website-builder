@@ -5,11 +5,11 @@ import {
   selectorState,
 } from "@/helpers/atoms";
 import {
-  getComponentRules,
   getCurrentMediaDevice,
   getCurrentSelector,
   getProjectSettings,
 } from "@/helpers/functions";
+import { getCachedComponentRules, writeCmpRules } from "@/helpers/rulesCache";
 import { useRemoveCssProp } from "@/hooks/useRemoveCssProp";
 import { useEditorMaybe } from "@grapesjs/react";
 import React from "react";
@@ -42,12 +42,16 @@ export const useRemoveCurrentMedia = () => {
     );
     editor.CssComposer.remove(ruleWillRemoved);
 
-    setCmpRules(
-      getComponentRules({
-        editor,
-        cmp: editor.getSelected(),
-      }).rules || []
-    );
+    // The cache serializes + parses the stylesheet once and reuses the
+    // result, and `writeCmpRules` keeps the previous array when the content
+    // did not change (no re-render of every subscriber, no notifier flicker).
+    const ownerRules = getCachedComponentRules({
+      editor,
+      cmp: editor.getSelected(),
+      nested: false,
+    });
+
+    writeCmpRules(setCmpRules, ownerRules.rules || []);
 
     setCurrentEl({
         currentEl: {id : editor.getSelected().getId()}, //JSON.parse(JSON.stringify(editor.getSelected() || {})),

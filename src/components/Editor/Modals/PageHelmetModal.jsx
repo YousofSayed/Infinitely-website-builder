@@ -7,7 +7,7 @@ import {
   current_wp_page_helmet_id,
 } from "@/constants/shared";
 import { defineRoot } from "@/helpers/bridge";
-import { html, uniqueID } from "@/helpers/cocktail";
+import { html, parse, uniqueID } from "@/helpers/cocktail";
 import {
   doInNormalAsync,
   doInWordpressAsync,
@@ -30,7 +30,13 @@ import { ToastMsgInfo } from "@/components/Editor/Protos/ToastMsgInfo";
 import { useEditorMaybe } from "@grapesjs/react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { random, uniqueId } from "lodash";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "react-toastify";
 import { useNormal } from "@/hooks/useNormal";
 import {
@@ -38,6 +44,7 @@ import {
   useGetPostHelemt,
   usePosts,
   useUpdatePostHelemtMutation,
+  useWpAllPosts,
   useWpGet,
 } from "@/queries/wp.queries";
 import { useWordpress } from "@/hooks/useWordpress";
@@ -56,10 +63,12 @@ export const PageHelmetModal = () => {
   const [logoKeyRefresher, setLogoKeyRefresher] = useState("");
   const currentPageHelmetFromStorage =
     /** @type {import("@/helpers/types").InfinitelyPage & import("@/helpers/types").WpPage} */ (
-      JSON.parse(sessionStorage.getItem(current_page_helmet) ?? "{}")
+      parse(sessionStorage.getItem(current_page_helmet) ?? "{}")
     );
-  const currentPageHelmetName = currentPageHelmetFromStorage.name;
   const currentPageHelmetId = sessionStorage.getItem(current_wp_page_helmet_id);
+  const currentPageHelmetName = isWordpress()
+    ? currentPageHelmetFromStorage?.name
+    : sessionStorage.getItem(current_page_helmet);
   const projectId = +localStorage.getItem(current_project_id);
   const inputFileRef = useRef();
   const editor = useEditorMaybe();
@@ -88,12 +97,26 @@ export const PageHelmetModal = () => {
     isPending: isUpdatePostHelemtPending,
   } = useUpdatePostHelemtMutation();
 
+  // const {
+  //   data: wpMetaPosts,
+  //   isPending: isWpMetaPostsLoading,
+  //   isRefetching: isWpMetaPostsRefetching,
+  //   isError: isWpMetaPostsError,
+  // } = useGetInfMetaPostsOnly();
+
   const {
-    data: wpMetaPosts,
+    data: wpMetaPostsRes,
     isPending: isWpMetaPostsLoading,
     isRefetching: isWpMetaPostsRefetching,
     isError: isWpMetaPostsError,
-  } = useGetInfMetaPostsOnly();
+  } = useWpAllPosts();
+
+  const wpMetaPosts = useMemo(() => {
+    if (wpMetaPostsRes?.success) return wpMetaPostsRes?.data;
+    if (!wpMetaPostsRes?.success) return [];
+  }, [wpMetaPostsRes]);
+
+  console.log("wpMetaPosts", wpMetaPosts, templates);
 
   useLiveQuery(async () => {
     await doInNormalAsync(async () => {
@@ -156,6 +179,8 @@ export const PageHelmetModal = () => {
   }, [siteLogo]);
 
   useWordpress(() => {
+    console.log('fetched helmet' , postHelmet);
+    
     if (postHelmet?.helmet) {
       setHelmet({
         ...helmet,
@@ -300,10 +325,11 @@ export const PageHelmetModal = () => {
   );
 
   return (
-    <section className="flex flex-col gap-3 h-full max-h-full overflow-y-auto animate-go-to hideScrollBar">
+    <section className="flex flex-col gap-3 h-full max-h-full overflow-y-auto  hideScrollBar">
       <header className="flex h-[45px] gap-3 justify-between p-1 rounded-lg bg-surface-tertiary sticky left-0 top-0">
         <section className="group p-1 bg-surface-secondary text-[14px] font-semibold rounded-lg flex items-center gap-2 text-text-primary">
           <button
+            data-mcp-control="pageHelmet.backToPages"
             className="flex items-center gap-2 p-1"
             onClick={(ev) => {
               editor.runCommand(open_pages_manager_modal);
@@ -332,9 +358,13 @@ export const PageHelmetModal = () => {
 
           <FitTitle className="flex items-center gap-2 text-lg font-semibold h-full shrink-0 capitalize">
             <Icons.helmet fill="white" />
-            {currentPageHelmetFromStorage.type === "template"
-              ? `${currentPageHelmetFromStorage.name} (Template)`
-              : currentPageHelmetFromStorage.name}
+            <Normal>{currentPageHelmetId}</Normal>
+
+            <Wordpress>
+              {currentPageHelmetFromStorage?.type === "template"
+                ? `${currentPageHelmetFromStorage?.name} (Template)`
+                : currentPageHelmetFromStorage?.name}
+            </Wordpress>
           </FitTitle>
         </section>
       </header>
@@ -345,6 +375,7 @@ export const PageHelmetModal = () => {
             <Normal>Page</Normal> <Wordpress>Post</Wordpress> Title{" "}
           </FitTitle>
           <Input
+            data-mcp-control="pageHelmet.title"
             placeholder="Page Title"
             className="bg-surface-secondary py-2 w-full"
             value={helmet.title || ""}
@@ -361,6 +392,7 @@ export const PageHelmetModal = () => {
             author
           </FitTitle>
           <Input
+            data-mcp-control="pageHelmet.author"
             placeholder="Author"
             className="bg-surface-secondary py-2 w-full rounded-lg"
             value={helmet.author || ""}
@@ -382,6 +414,7 @@ export const PageHelmetModal = () => {
             <Wordpress>Featured Image</Wordpress>
           </FitTitle>
           <figure
+            data-mcp-control="pageHelmet.siteIcon"
             className="rounded-lg overflow-hidden w-[130px] h-[130px] cursor-pointer"
             onClick={(ev) => {
               inputFileRef.current.click();
@@ -399,6 +432,7 @@ export const PageHelmetModal = () => {
             />
           </figure>
           <input
+            data-mcp-control="pageHelmet.siteIconInput"
             type="file"
             className="hidden bg-surface-secondary"
             accept="image/*"
@@ -418,6 +452,7 @@ export const PageHelmetModal = () => {
         <section className="w-full h-full flex flex-col gap-2 bg-surface-tertiary p-2 rounded-lg">
           <FitTitle className="capitalize">description</FitTitle>
           <textarea
+            data-mcp-control="pageHelmet.description"
             placeholder="Description"
             className="bg-surface-secondary min-h-[130px]  px-2 py-3 rounded-lg text-white font-semibold outline-none border-2 border-transparent focus:border-blue-600"
             value={helmet.description || ""}
@@ -436,6 +471,7 @@ export const PageHelmetModal = () => {
         <section className="flex flex-col gap-2 bg-surface-tertiary p-2 rounded-lg w-full">
           <FitTitle className="capitalize">keywords</FitTitle>
           <textarea
+            data-mcp-control="pageHelmet.keywords"
             placeholder="keywords Ex : keywords , keyword1 , keyword2"
             className="bg-surface-secondary p-2 min-h-[50px] rounded-lg text-white font-semibold outline-none border-2 border-transparent focus:border-blue-600"
             value={helmet.keywords || ""}
@@ -448,74 +484,108 @@ export const PageHelmetModal = () => {
           />
         </section>
         <Wordpress>
-          <ShowIf condition={currentPageHelmetFromStorage.type !== "template"}>
-            <section className="flex flex-col gap-2 bg-surface-tertiary p-2 rounded-lg w-full">
-              <FitTitle className="capitalize">Template</FitTitle>
-              <Select
-                useLoader={
-                  isPostHelmetLoading ||
-                  isPostHelmetRefetching ||
-                  loadingTemplates ||
-                  isRefetchingTemplates
-                }
-                placeholder="Template"
-                value={helmet.template}
-                keywords={templates?.data.map((template) => template.slug)}
-                onAll={(value) => {
-                  console.log("template value", value);
+          <ShowIf condition={currentPageHelmetFromStorage?.type !== "template"}>
+            {() => (
+              <section className="flex flex-col gap-2 bg-surface-tertiary p-2 rounded-lg w-full">
+                <FitTitle className="capitalize">Template</FitTitle>
+                <Select
+                  data-mcp-control="pageHelmet.template"
+                  useLoader={
+                    isPostHelmetLoading ||
+                    isPostHelmetRefetching ||
+                    loadingTemplates ||
+                    isRefetchingTemplates
+                  }
+                  placeholder="Template"
+                  value={helmet.template}
+                  keywords={templates?.data.map((template) => template.slug)}
+                  onAll={(value) => {
+                    console.log("template value", value);
 
-                  updatePageHelmet({
-                    key: "template",
-                    value: value,
-                  });
-                }}
-              />
-            </section>
+                    updatePageHelmet({
+                      key: "template",
+                      value: value,
+                    });
+                  }}
+                />
+              </section>
+            )}
           </ShowIf>
 
-          <ShowIf condition={currentPageHelmetFromStorage.type === "template"}>
-            <section className="flex flex-col gap-2 bg-surface-tertiary p-2 rounded-lg w-full">
-              <FitTitle className="capitalize">
-                Post for template preview
-              </FitTitle>
-              <Select
-                useLoader={
-                  isPostHelmetLoading ||
-                  isPostHelmetRefetching ||
-                  isWpMetaPostsLoading ||
-                  isWpMetaPostsRefetching
-                }
-                placeholder="Choose post for template preview"
-                value={helmet?.["preview_post_id"]}
-                keywords={wpMetaPosts
-                  ?.filter(
-                    (post) =>
-                      post.type !== "template" &&
-                     post.meta?.["inf_template_type"] && post.meta?.["inf_template_type"]?.toLocaleLowerCase?.() ===
-                        currentPageHelmetFromStorage?.name?.toLocaleLowerCase?.(),
-                  )
-                  ?.map((post) => ({title:post.slug , value:post.id}))}
-                onAll={(value) => {
-                  console.log("template value", value);
+          <ShowIf condition={currentPageHelmetFromStorage?.type === "template"}>
+            {() => (
+              <section className="flex flex-col gap-2 bg-surface-tertiary p-2 rounded-lg w-full">
+                <FitTitle className="capitalize">
+                  Post for template preview
+                </FitTitle>
+                <Select
+                  data-mcp-control="pageHelmet.previewPostId"
+                  useLoader={
+                    isPostHelmetLoading ||
+                    isPostHelmetRefetching ||
+                    isWpMetaPostsLoading ||
+                    isWpMetaPostsRefetching
+                  }
+                  placeholder="Choose post for template preview"
+                  value={helmet?.["preview_post_id"]}
+                  keywords={wpMetaPosts
+                    // ?.filter(
+                    //   (post) =>
+                    //     post.type !== "template" &&
+                    //     post.meta?.["inf_template_type"] &&
+                    //     post.meta?.[
+                    //       "inf_template_type"
+                    //     ]?.toLocaleLowerCase?.() ===
+                    //       currentPageHelmetFromStorage?.name?.toLocaleLowerCase?.(),
+                    // )
+                    ?.map((post) => ({
+                      title: post.post_name,
+                      value: post.id,
+                    }))}
+                  onAll={(value) => {
+                    console.log("template value", value);
 
-                  updatePageHelmet({
-                    key: "preview_post_id",
-                    value: value,
-                  });
-                }}
-              />
-            </section>
+                    updatePageHelmet({
+                      key: "preview_post_id",
+                      value: value,
+                    });
+                  }}
+                />
+              </section>
+            )}
           </ShowIf>
+
+          <section className="flex flex-col gap-2 bg-surface-tertiary p-2 rounded-lg w-full">
+            <FitTitle className="capitalize">
+              Disable Default Them Style
+            </FitTitle>
+            <Select
+              data-mcp-control="pageHelmet.disableThemeStyle"
+              placeholder="Disable Default Them Style"
+              value={helmet?.inf_meta_disable_theme_style}
+              keywords={["true", "false"]}
+              onAll={(value) => {
+                console.log("template value", value);
+
+                updatePageHelmet({
+                  key: "inf_meta_disable_theme_style",
+                  value: value,
+                });
+              }}
+            />
+          </section>
         </Wordpress>
       </section>
       <section className=" flex flex-col gap-2 bg-surface-tertiary p-2 rounded-lg">
         <FitTitle>Custom Meta Tags</FitTitle>
         <Select
+          data-mcp-control="pageHelmet.customMetaTags"
           isCode
           placeholder="Custom meta tags"
           value={helmet.customMetaTags}
           zIndex={1000000}
           codeProps={{
+            "data-mcp-editor": "pageHelmet.customMetaTags",
             // value: helmet.customMetaTags,
             // height:`100%`,
             language: "html",
@@ -572,6 +642,7 @@ export const PageHelmetModal = () => {
       </section>
       <section className="w-full sticky bottom-0">
         <Button
+          data-mcp-control="pageHelmet.save"
           className="w-full font-bold flex justify-center items-center"
           disabled={
             !isHelmetDataChanged ||

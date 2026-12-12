@@ -12,6 +12,7 @@ export const Path = ({
   dontFileStroke = false,
   group = true,
   style={},
+  class: domClass,
   ...props
 }) => {
   return (
@@ -25,7 +26,7 @@ export const Path = ({
       fillRule="evenodd"
           clipRule="evenodd"
       // strokeLinecap="round"
-      className={`${
+      className={`${domClass || ""} ${
         group && !dontHover && !dontFileStroke && "group-hover:stroke-white" 
       } ${
         justFillOnHover && !dontHover

@@ -1,4 +1,4 @@
-import { exportProject, getProject } from "@/helpers/exportProject";
+import { buildStaticSite, exportProject, getProject } from "@/helpers/exportProject";
 import { loadProject } from "@/helpers/loadProject";
 import {
   clearTimeouts,
@@ -23,6 +23,9 @@ import {
   createWpProject,
   minifyCss,
   htmlToGrapesjsComponents,
+  parseHtmlPage,
+  fixHTMLFromWorker,
+  generateTailwindCSSFromWorker,
 } from "@/helpers/workerCommands";
 import { doWorkerPattern } from "@/helpers/workersPattern";
 import { wpCommands } from "@/helpers/wp_commands_worker";
@@ -40,6 +43,7 @@ export const commands = {
   // updateDynamicTemplates,
   getDataFromDB,
   exportProject,
+  buildStaticSite,
   storeGrapesjsDataIfSymbols,
   loadProject,
   uploadAssets,
@@ -62,6 +66,9 @@ export const commands = {
   getProject,
   minifyCss,
   htmlToGrapesjsComponents,
+  parseHtmlPage,
+  fixHTMLFromWorker,
+  generateTailwindCSSFromWorker,
 };
 
 doWorkerPattern(commands);

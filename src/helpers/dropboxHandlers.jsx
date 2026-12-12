@@ -9,6 +9,7 @@ import {
   dropbox_token,
 } from "@/constants/shared";
 import { db } from "@/helpers/db";
+import { electronApi } from "@/utils/electronApi";
 import {
   callWorkerCommand,
   loadProject,
@@ -61,7 +62,7 @@ export async function authDropBox() {
 
   const authUrl = `https://www.dropbox.com/oauth2/authorize?${params.toString()}`;
 
-  if(!navigator.onLine){
+  if (!navigator.onLine) {
     toast.error(
       <ToastMsgInfo
         msg={`Please connect to the internet to connect to Dropbox 😶`}
@@ -70,9 +71,9 @@ export async function authDropBox() {
     return;
   }
 
-  if (window.electron?.isDesktop) {
-    window.electron?.dropbox.openAuth(authUrl);
-    window.electron.dropbox.onOAuthCallback(async (callbackUrl) => {
+  if (electronApi?.isDesktop) {
+    electronApi?.dropbox.openAuth(authUrl);
+    electronApi.dropbox.onOAuthCallback(async (callbackUrl) => {
       console.log("redirect url : ", callbackUrl);
       const res = await handleDropboxRedirect(callbackUrl, true);
 
@@ -95,7 +96,7 @@ export async function authDropBox() {
       // alert("Please log in to your Dropbox account.");
     });
 
-    
+    return;
   } else {
     window.location.href = authUrl;
   }
@@ -460,6 +461,7 @@ export async function getDBXAccessToken() {
   return accessToken;
 }
 
+
 export async function uploadDbxFileWithToastProgress(
   path,
   blob,
@@ -468,143 +470,176 @@ export async function uploadDbxFileWithToastProgress(
 ) {
   let toastId;
   let processTId;
-  toastId = toast.loading(<ToastMsgInfo msg={"Uploading file..."} />);
-  processTId = toast.loading(<ToastMsgInfo msg={"processing..."} />);
+  let xhr;
+
+  const dismissLoadingToasts = () => {
+    if (toastId) toast.dismiss(toastId);
+    if (processTId) toast.dismiss(processTId);
+  };
 
   try {
-    const { conflict, remoteRev } = await checkDropboxFileConflict(path, rev);
-    // return;
-    console.log("conflict : ", conflict, remoteRev, "&&&&", rev);
+    toastId = toast.loading(
+      <ToastMsgInfo msg="Uploading file..." />,
+    );
+
+    processTId = toast.loading(
+      <ToastMsgInfo msg="Processing..." />,
+    );
+
+    const { conflict, remoteRev } =
+      await checkDropboxFileConflict(path, rev);
+
     if (conflict) {
-      const cnfrm = confirm(
-        `⚠️ Conflict detected: The file has been updated elsewhere. Do you want to push anyway?`,
+      const confirmed = confirm(
+        "⚠️ Conflict detected: The file has been updated elsewhere. Do you want to push anyway?",
       );
-      if (cnfrm) {
-        rev = remoteRev;
-      } else {
-        toast.dismiss(toastId);
-        toast.dismiss(processTId);
+
+      if (!confirmed) {
+        dismissLoadingToasts();
+
         toast.error(
-          <ToastMsgInfo msg={`⚠️ Conflict: File was updated elsewhere!`} />,
+          <ToastMsgInfo msg="⚠️ Conflict: File was updated elsewhere!" />,
         );
+
         globalInstance.emit(InfinitelyEvents.global.pull_require, {
           req: true,
         });
+
         return;
       }
+
+      rev = remoteRev;
     }
 
     const accessToken = await getDBXAccessToken();
 
-    const uploadUrl = "https://content.dropboxapi.com/2/files/upload";
-    const dropboxArg = {
-      path,
-      mode: rev ? { ".tag": "update", update: rev } : "overwrite",
-      autorename: false,
-      mute: false,
-      strict_conflict: true,
-    };
+    xhr = new XMLHttpRequest();
 
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", uploadUrl);
+    xhr.open(
+      "POST",
+      "https://content.dropboxapi.com/2/files/upload",
+      true,
+    );
 
-    xhr.setRequestHeader("Authorization", `Bearer ${accessToken}`);
-    xhr.setRequestHeader("Dropbox-API-Arg", JSON.stringify(dropboxArg));
-    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.setRequestHeader(
+      "Authorization",
+      `Bearer ${accessToken}`,
+    );
 
-    // ✅ Upload progress updates
+    xhr.setRequestHeader(
+      "Dropbox-API-Arg",
+      JSON.stringify({
+        path,
+        mode: rev
+          ? { ".tag": "update", update: rev }
+          : "overwrite",
+        autorename: false,
+        mute: false,
+        strict_conflict: true,
+      }),
+    );
+
+    xhr.setRequestHeader(
+      "Content-Type",
+      "application/octet-stream",
+    );
+
     xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) {
-        const progress = Math.round((e.loaded / e.total) * 100);
-        toast.update(toastId, {
-          render: <ToastMsgInfo msg={`Uploading... ${progress}%`} />,
-          progress: progress / 100,
-          progressClassName: "bg-[#07bc0c]",
-        });
-      }
+      if (!e.lengthComputable) return;
+
+      const progress = Math.round(
+        (e.loaded / e.total) * 100,
+      );
+
+      toast.update(toastId, {
+        render: (
+          <ToastMsgInfo msg={`Uploading... ${progress}%`} />
+        ),
+        progress: progress / 100,
+        autoClose: false,
+      });
     };
 
     const result = await new Promise((resolve, reject) => {
-      xhr.onload = async () => {
-        try {
-          const json = JSON.parse(xhr.responseText);
-          if (xhr.status === 200) {
-            toast.done(toastId);
-            toast.done(processTId);
-            toast.success(
-              <ToastMsgInfo msg="✅ File uploaded successfully!" />,
-              {
-                autoClose: 3000,
-                progressClassName: "bg-[green]",
-              },
-            );
-            onSuccess?.(json);
-            resolve(json);
-          } else {
-            if (json?.error_summary?.includes("conflict")) {
-              toast.dismiss(toastId);
-              toast.dismiss(processTId);
-              toast.error(
-                <ToastMsgInfo
-                  msg={`⚠️ Conflict: File was updated elsewhere!`}
-                />,
-              );
-              globalInstance.emit(InfinitelyEvents.global.pull_require, {
-                req: true,
-              });
-              reject(new Error("File conflict detected"));
-            } else {
-              toast.dismiss(toastId);
-              toast.dismiss(processTId);
-              toast.error(
-                <ToastMsgInfo
-                  msg={`❌ Upload failed: ${
-                    json?.error_summary || xhr.statusText
-                  }`}
-                />,
-              );
+      xhr.onload = () => {
+        let json = {};
 
-              reject(new Error(json?.error_summary || "Upload failed"));
-            }
-          }
-        } catch (err) {
-          toast.dismiss(toastId);
-          toast.dismiss(processTId);
-          toast.error(
-            <ToastMsgInfo
-              msg={`❌ Upload failed: ${json?.error_summary || xhr.statusText}`}
-            />,
-          );
-          reject(err);
+        try {
+          json = JSON.parse(xhr.responseText || "{}");
+        } catch {
+          reject(new Error("Invalid Dropbox response"));
+          return;
         }
+
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(json);
+          return;
+        }
+
+        if (json?.error_summary?.includes("conflict")) {
+          globalInstance.emit(
+            InfinitelyEvents.global.pull_require,
+            { req: true },
+          );
+
+          reject(new Error("File conflict detected"));
+          return;
+        }
+
+        reject(
+          new Error(
+            json?.error_summary ||
+              `Dropbox upload failed (${xhr.status})`,
+          ),
+        );
       };
 
       xhr.onerror = () => {
-        toast.dismiss(toastId);
-        toast.dismiss(processTId);
-        toast.error(
-          <ToastMsgInfo
-            msg={`❌ Upload failed: ${json?.error_summary || xhr.statusText}`}
-          />,
-        );
         reject(new Error("Network error during upload"));
       };
+
+      xhr.onabort = () => {
+        reject(new Error("Upload aborted"));
+      };
+
       xhr.send(blob);
     });
+
+    // Upload and processing are complete.
+    dismissLoadingToasts();
+
+    toast.success(
+      <ToastMsgInfo msg="✅ File uploaded successfully!" />,
+      {
+        autoClose: 3000,
+        progressClassName: "bg-[green]",
+      },
+    );
+
+    onSuccess?.(result);
 
     return result;
   } catch (err) {
     console.error("Upload failed:", err);
-    toast.dismiss(toastId);
-    toast.dismiss(processTId);
-    toast.error(
-      <ToastMsgInfo
-        msg={`❌ Upload failed: ${json?.error_summary || xhr.statusText}`}
-      />,
-    );
+
+    dismissLoadingToasts();
+
+    if (err.message === "File conflict detected") {
+      toast.error(
+        <ToastMsgInfo msg="⚠️ Conflict: File was updated elsewhere!" />,
+      );
+    } else {
+      toast.error(
+        <ToastMsgInfo
+          msg={`❌ Upload failed: ${err.message || "Unknown error"}`}
+        />,
+      );
+    }
+
     throw err;
   }
 }
+
 /**
  * ✅ Helper: quickly verify if current Dropbox token is valid
  */
@@ -666,6 +701,7 @@ export async function pullProject(projectData, callback = () => {}) {
         dropboxFileMeta: newFileMeta,
         apps: "Dropbox",
         dbx_pull_requried: false,
+        dbx_pull_times: (projectData?.dbx_pull_times || 0) + 1,
       },
     });
 
@@ -676,6 +712,7 @@ export async function pullProject(projectData, callback = () => {}) {
 
     if (response?.done) {
       toast.done(tId);
+      toast.dismiss(tId);
       toast.success(<ToastMsgInfo msg={`Project pulled successfully 💙`} />);
       callback();
       setTimeout(() => {

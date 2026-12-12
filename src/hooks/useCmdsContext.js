@@ -7,6 +7,7 @@ import { getAlpineContext } from "@/helpers/bridge";
 import { getProjectData, parseCmds } from "@/helpers/functions";
 import { useEditorMaybe } from "@grapesjs/react";
 import { forIn } from "lodash";
+import { useCallback } from "react";
 import { useRecoilState, useRecoilValue, useSetRecoilState } from "recoil";
 
 // 
@@ -23,15 +24,8 @@ export const useCmdsContext = () => {
   const [cmdsContext, setCmdsContextRv] = useRecoilState(cmdsContextState);
   const editor = useEditorMaybe();
 
-  return [
-    cmdsContext,
-
-    /**
-     * 
-     * @param {import('grapesjs').Component} cmp 
-     */
-    async function setCmdsContext(cmp) {
-      const sle = editor?.getSelected?.();
+  const update = useCallback((cmp)=>{
+    const sle = editor?.getSelected?.();
       if(editor && sle){
         console.log('sle : ' ,sle);
         
@@ -41,6 +35,27 @@ export const useCmdsContext = () => {
         setCmdsContextRv((old) => '');
       }
       window.monacoLoaded = false;
+  } , [editor])
+
+  return [
+    cmdsContext,
+
+    /**
+     * 
+     * @param {import('grapesjs').Component} cmp 
+     */
+     function setCmdsContext(cmp) {
+      // const sle = editor?.getSelected?.();
+      // if(editor && sle){
+      //   console.log('sle : ' ,sle);
+        
+      //   const context = getAlpineContext(editor  ,cmp || sle)
+      //   setCmdsContextRv((old) => context);
+      // }else{
+      //   setCmdsContextRv((old) => '');
+      // }
+      // window.monacoLoaded = false;
+      update(cmp)
     },
   ];
 };

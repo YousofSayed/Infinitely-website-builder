@@ -5,11 +5,13 @@ import { FitTitle } from "@/components/Editor/Protos/FitTitle";
 import { Select } from "@/components/Editor/Protos/Select";
 import { SelectedBorder } from "@/components/Editor/Protos/SelectedBorder";
 import { SelectStyle } from "@/components/Editor/Protos/SelectStyle";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { generateCssPropDirection } from "@/helpers/functions";
 
 export const BorderStyle = () => {
   const [option, setOption] = useState("all");
   const [cssProps, setCssProps] = useState("");
+ const cssPropsDirs = useRef(generateCssPropDirection('border' , 'style'));
 
   const handleCssProps = () => {
     switch (option) {
@@ -44,11 +46,14 @@ export const BorderStyle = () => {
   };
 
   useEffect(()=>{
-    handleCssProps();
+    // handleCssProps();
+    setCssProps(cssPropsDirs.current[option]);
   },[option])
 
+
+
   return (
-    <section className={`flex flex-col gap-3`}>
+    <section className={`flex flex-col gap-3 `}>
       <FitTitle className="capitalize">border style</FitTitle>
       <ScrollableToolbar className="flex justify-between gap-1 p-2 bg-surface-tertiary rounded-lg" space="3">
         <SelectedBorder
@@ -56,30 +61,35 @@ export const BorderStyle = () => {
           borderDir="top"
           option={option}
           setOption={setOption}
+          cssProps={cssPropsDirs.current}
         />
         <SelectedBorder
           borderName={"border-r-2"}
           borderDir="right"
           option={option}
           setOption={setOption}
+          cssProps={cssPropsDirs.current}
         />
         <SelectedBorder
           borderName={"border-b-2"}
           borderDir="bottom"
           option={option}
           setOption={setOption}
+          cssProps={cssPropsDirs.current}
         />
         <SelectedBorder
           borderName={"border-l-2"}
           borderDir="left"
           option={option}
           setOption={setOption}
+          cssProps={cssPropsDirs.current}
         />
         <SelectedBorder
           borderName={"border-2"}
           borderDir="all"
           option={option}
           setOption={setOption}
+          cssProps={cssPropsDirs.current}
         />
       </ScrollableToolbar>
       <SelectStyle cssProp={cssProps} keywords={borderStyles} debs={[cssProps]} placeholder="border style"/>

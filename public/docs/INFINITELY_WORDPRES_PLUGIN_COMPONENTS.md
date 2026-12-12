@@ -416,8 +416,6 @@ Add pagination to an `inf-query`. Link it via matching `inf-pagination-id` to th
 | `inf-pagination-id` | Must match the target `inf-query-id` |
 | `allow-numbers` | `"true"` to show numbered links |
 | `allow-prev-next` | `"true"` to show prev/next |
-| `max-show` | Max number links to display |
-| `max-style` | Window style (e.g. `window-first-last`) |
 
 ### Pagination Tokens
 
@@ -433,9 +431,7 @@ Add pagination to an `inf-query`. Link it via matching `inf-pagination-id` to th
   "attributes": {
     "inf-pagination-id": "custom-query-id",
     "allow-numbers": "true",
-    "allow-prev-next": "true",
-    "max-show": "2",
-    "max-style": "window-first-last"
+    "allow-prev-next": "true"
   },
   "components": [
     {
@@ -478,19 +474,17 @@ Fetch data from an external API at render time.
 
 | Attribute | Description |
 |-----------|-------------|
-| `url` | API endpoint to fetch |
-| `method` | HTTP method (`GET`, `POST`) |
-| `headers` | JSON string of headers |
-| `response-ver` | Dot-path to extract from response |
+| `inf-ssr-url` | API endpoint to fetch |
+| `inf-ssr-method` | HTTP method (`GET`, `POST`) |
+| `inf-ssr-headers` | JSON string of headers |
+| `inf-ssr-body` | Request body (for `POST`) |
+| `inf-ssr-response-var` | Context variable name for the fetched data (default `response`) |
+| `inf-ssr-response-path` | Dot-path to extract from the response before injecting |
+| `inf-ssr-timeout` | Request timeout |
 
-### SSR Loop Attributes (on child)
+### Looping Over the Response (on children)
 
-| Attribute | Description |
-|-----------|-------------|
-| `ssr-for` | `"true"` to enable loop |
-| `ssr-loop` | Dot-path to the list in response |
-| `ssr-for-item` | Item variable name |
-| `ssr-for-index` | Index variable name |
+Children of `inf-ssr` loop with the **standard loop attributes** (`inf-for` / `inf-for-item` / `inf-for-index`) over the variable named by `inf-ssr-response-var`. There are no separate `ssr-*` loop attributes.
 
 ### Example: Fetch Products from External API
 
@@ -498,19 +492,18 @@ Fetch data from an external API at render time.
 {
   "tagName": "inf-ssr",
   "attributes": {
-    "url": "https://dummyjson.com/products",
-    "method": "GET",
-    "headers": "{}",
-    "response-ver": "products"
+    "inf-ssr-url": "https://dummyjson.com/products",
+    "inf-ssr-method": "GET",
+    "inf-ssr-response-var": "products_data",
+    "inf-ssr-response-path": "products"
   },
   "components": [
     {
       "tagName": "section",
       "attributes": {
-        "ssr-for": "true",
-        "ssr-loop": "products.products",
-        "ssr-for-item": "product_loop",
-        "ssr-for-index": "i"
+        "inf-for": "{{ products_data }}",
+        "inf-for-item": "product_loop",
+        "inf-for-index": "i"
       },
       "components": [
         {
@@ -522,10 +515,9 @@ Fetch data from an external API at render time.
         {
           "tagName": "img",
           "attributes": {
-            "ssr-for": "true",
-            "ssr-loop": "product_loop.images",
-            "ssr-for-item": "image",
-            "ssr-for-index": "x",
+            "inf-for": "{{ product_loop.images }}",
+            "inf-for-item": "image",
+            "inf-for-index": "x",
             "src": "{{ image }}",
             "key": "{{ x }}"
           }
@@ -854,19 +846,18 @@ These are the token groups available via `{{ }}`:
 {
   "tagName": "inf-ssr",
   "attributes": {
-    "url": "https://api.example.com/news",
-    "method": "GET",
-    "headers": "{}",
-    "response-ver": "articles"
+    "inf-ssr-url": "https://api.example.com/news",
+    "inf-ssr-method": "GET",
+    "inf-ssr-response-var": "news_data",
+    "inf-ssr-response-path": "articles.items"
   },
   "components": [
     {
       "tagName": "div",
       "attributes": {
-        "ssr-for": "true",
-        "ssr-loop": "articles.items",
-        "ssr-for-item": "article",
-        "ssr-for-index": "i"
+        "inf-for": "{{ news_data }}",
+        "inf-for-item": "article",
+        "inf-for-index": "i"
       },
       "classes": ["news-item"],
       "components": [
@@ -900,7 +891,7 @@ These are the token groups available via `{{ }}`:
 | Loop | `inf-for` + `inf-for-item` + `inf-for-index` |
 | Dynamic query | `inf-query` + `inf-query-id` + `use-ajax` |
 | Pagination | `inf-pagination` + `inf-pagination-id` |
-| External fetch | `inf-ssr` + `ssr-loop` |
+| External fetch | `inf-ssr` + `inf-ssr-url` + `inf-ssr-response-var` (children loop with `inf-for`) |
 | Symbol reference | `inf-symbol-id` |
 | Condition operators | `equals`, `includes`, `contains` |
 | Logic operators | `"and"`, `"or"` |

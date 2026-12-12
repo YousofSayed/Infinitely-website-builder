@@ -9,7 +9,6 @@ import {
   loadProject,
 } from "@/helpers/functions";
 import { infinitelyWorker } from "@/helpers/infinitelyWorker";
-import { useWorkerToast } from "@/hooks/useWorkerToast";
 import React, { memo, useEffect } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { toast, ToastContainer } from "react-toastify";
@@ -37,7 +36,9 @@ export const Workspace = memo(() => {
       }
     })();
   });
-  useWorkerToast();
+  // NOTE: the worker -> UI toast relay is mounted once at the app root
+  // (App.jsx), so loader toasts are dismissed even while this route is not
+  // the mounted view.
   return (
     <main className=" h-full bg-surface-secondary flex flex-col gap-2 pb-2 overflow-hidden">
       {/* <ToastContainer

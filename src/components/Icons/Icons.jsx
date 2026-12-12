@@ -95,6 +95,30 @@ export const Icons = {
       </g>
     </svg>
   ),
+  replaceMotion: ({ width = 24, height = 24, fill = mainColor }) => (
+    <svg
+      fill={fill}
+      width={width}
+      height={height}
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 52 52"
+      enableBackground="new 0 0 52 52"
+      xmlSpace="preserve"
+    >
+      <g id="SVGRepo_bgCarrier" strokeWidth={0}></g>
+      <g
+        id="SVGRepo_tracerCarrier"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      ></g>
+      <g id="SVGRepo_iconCarrier">
+        <path d="M20,37.5c0-0.8-0.7-1.5-1.5-1.5h-15C2.7,36,2,36.7,2,37.5v11C2,49.3,2.7,50,3.5,50h15c0.8,0,1.5-0.7,1.5-1.5 V37.5z"></path>
+        <path d="M8.1,22H3.2c-1,0-1.5,0.9-0.9,1.4l8,8.3c0.4,0.3,1,0.3,1.4,0l8-8.3c0.6-0.6,0.1-1.4-0.9-1.4h-4.7 c0-5,4.9-10,9.9-10V6C15,6,8.1,13,8.1,22z"></path>
+        <path d="M41.8,20.3c-0.4-0.3-1-0.3-1.4,0l-8,8.3c-0.6,0.6-0.1,1.4,0.9,1.4h4.8c0,6-4.1,10-10.1,10v6 c9,0,16.1-7,16.1-16H49c1,0,1.5-0.9,0.9-1.4L41.8,20.3z"></path>
+        <path d="M50,3.5C50,2.7,49.3,2,48.5,2h-15C32.7,2,32,2.7,32,3.5v11c0,0.8,0.7,1.5,1.5,1.5h15c0.8,0,1.5-0.7,1.5-1.5 V3.5z"></path>
+      </g>
+    </svg>
+  ),
   image: ({ width = 24, height = 24, fill = "currentColor" }) => (
     <svg width={width} height={height} viewBox="0 0 24 24">
       <path
@@ -560,6 +584,34 @@ export const Icons = {
       />
       <Path
         d="M19 7.65V12.65C19 15.77 16.09 18 12.5 18C8.91 18 6 15.77 6 12.65V7.65C6 4.53 8.91 2 12.5 2C14.3 2 15.92 2.63 17.1 3.65C18.27 4.68 19 6.09 19 7.65Z"
+        stroke={strokeColor}
+        strokeWidth={strokeWidth}
+      />
+    </svg>
+  ),
+  mcp: (strokeColor, strokeWidth) => (
+    <svg
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <Path
+        d="M7.5 7.5H16.5C17.3284 7.5 18 8.17157 18 9V15C18 15.8284 17.3284 16.5 16.5 16.5H7.5C6.67157 16.5 6 15.8284 6 15V9C6 8.17157 6.67157 7.5 7.5 7.5Z"
+        fill="none"
+        stroke={strokeColor}
+        strokeWidth={strokeWidth}
+      />
+      <Path
+        d="M10 10.5H14V13.5H10V10.5Z"
+        fill="none"
+        stroke={strokeColor}
+        strokeWidth={strokeWidth}
+      />
+      <Path
+        d="M6 12H10M14 12H18M12 2.5V7.5M12 16.5V21.5M10.5 2.5H13.5M10.5 21.5H13.5"
+        fill="none"
         stroke={strokeColor}
         strokeWidth={strokeWidth}
       />
@@ -1272,6 +1324,34 @@ export const Icons = {
       </g>
     </svg>
   ),
+  liveLink: ({ width = 25, height = 25, strokeColor = mainColor }) => (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width={width}
+      height={height}
+      viewBox="0 0 24 24"
+      fill="none"
+    >
+      <g id="SVGRepo_bgCarrier" strokeWidth="0" />
+      <g
+        id="SVGRepo_tracerCarrier"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <g id="SVGRepo_iconCarrier">
+        <Path
+          d="M12 3C16.9706 3 21 7.02944 21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 7.02944 7.02944 3 12 3Z"
+          stroke={strokeColor}
+          strokeWidth="2"
+        />
+        <Path
+          d="M3.6 9H20.4M3.6 15H20.4M12 3C9.8 5.4 8.7 8.4 8.7 12C8.7 15.6 9.8 18.6 12 21M12 3C14.2 5.4 15.3 8.4 15.3 12C15.3 15.6 14.2 18.6 12 21"
+          stroke={strokeColor}
+          strokeWidth="2"
+        />
+      </g>
+    </svg>
+  ),
   prush: ({
     fill = mainColor,
     width = 24,
@@ -1375,6 +1455,46 @@ export const Icons = {
   //     </g>
   //   </svg>
   // ),
+  /**
+   * Recovery / history: a circular arrow around a clock face.
+   * Uses Path so the existing Li group-hover stroke behavior still applies.
+   */
+  recovery: ({
+    strokeColor = mainColor,
+    strokeWidth = 1.8,
+    width = 20,
+    height = 20,
+  } = {}) => (
+    <svg
+      width={width}
+      height={height}
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <Path
+        d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"
+        stroke={strokeColor}
+        strokeWidth={strokeWidth}
+        fill="none"
+        strokeLinecap="round"
+      />
+      <Path
+        d="M3 3v5h5"
+        stroke={strokeColor}
+        strokeWidth={strokeWidth}
+        fill="none"
+        strokeLinecap="round"
+      />
+      <Path
+        d="M12 7v5l4 2"
+        stroke={strokeColor}
+        strokeWidth={strokeWidth}
+        fill="none"
+        strokeLinecap="round"
+      />
+    </svg>
+  ),
   trash: (
     strokeColor = mainColor,
     strokeWidth = 2,
@@ -1944,14 +2064,20 @@ export const Icons = {
       </g>
     </svg>
   ),
-  save: (strokeColor, strokeWidth, fill = "#64748B") => (
+  save: (
+    strokeColor = mainColor,
+    strokeWidth,
+    fill = mainColor,
+    width = 24,
+    height = 24,
+  ) => (
     <svg
       fill={fill}
-      width="24px"
-      height="24px"
+      width={width}
+      height={height}
       viewBox="0 0 24.00 24.00"
       xmlns="http://www.w3.org/2000/svg"
-      stroke="#64748B"
+      stroke={strokeColor}
       strokeWidth="0.00024000000000000003"
       transform="matrix(1, 0, 0, 1, 0, 0)rotate(0)"
     >
@@ -2587,6 +2713,49 @@ export const Icons = {
           strokeLinecap="round"
           strokeLinejoin="round"
         ></Path>{" "}
+      </g>
+    </svg>
+  ),
+  deploy: ({
+    strokeColor = mainColor,
+    strokeWidth = 2,
+    width = 24,
+    height = 24,
+  }) => (
+    <svg
+      viewBox="0 0 24 24"
+      width={width}
+      height={height}
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <g id="SVGRepo_bgCarrier" strokeWidth="0"></g>
+      <g
+        id="SVGRepo_tracerCarrier"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      ></g>
+      <g id="SVGRepo_iconCarrier">
+        <Path
+          d="M12 14.5V3.75M12 3.75 8.75 7M12 3.75 15.25 7"
+          stroke={strokeColor}
+          strokeWidth={strokeWidth}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <Path
+          d="M4.75 13.75v3a2.5 2.5 0 0 0 2.5 2.5h9.5a2.5 2.5 0 0 0 2.5-2.5v-3"
+          stroke={strokeColor}
+          strokeWidth={strokeWidth}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <Path
+          d="M19.75 6.25h.01M4.5 8.25h.01"
+          stroke={strokeColor}
+          strokeWidth={Math.max(Number(strokeWidth) || 2, 2.5)}
+          strokeLinecap="round"
+        />
       </g>
     </svg>
   ),
@@ -3753,8 +3922,19 @@ export const Icons = {
       </g>
     </svg>
   ),
-  needUpdate: ({stroke = mainColor , width = 24, height = 24 , strokeWidth = 2}) => (
-    <svg viewBox="0 0 24 24" width={width} height={height} fill="none" xmlns="http://www.w3.org/2000/svg">
+  needUpdate: ({
+    stroke = mainColor,
+    width = 24,
+    height = 24,
+    strokeWidth = 2,
+  }) => (
+    <svg
+      viewBox="0 0 24 24"
+      width={width}
+      height={height}
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+    >
       <g id="SVGRepo_bgCarrier" strokeWidth="0"></g>
       <g
         id="SVGRepo_tracerCarrier"
@@ -3778,6 +3958,41 @@ export const Icons = {
           strokeLinejoin="round"
         ></path>{" "}
       </g>
+    </svg>
+  ),
+
+  licenseKey: ({width = 20 , height = 20 , fill = mainColor }) => (
+    <svg
+      fill={fill}
+      height={height}
+      width={width}
+      version="1.1"
+      id="XMLID_224_"
+      xmlns="http://www.w3.org/2000/svg"
+      xmlnsXlink="http://www.w3.org/1999/xlink"
+      viewBox="0 0 24 24"
+      xmlSpace="preserve"
+    >
+
+      <g id="SVGRepo_bgCarrier" strokeWidth="0"></g>
+
+      <g
+        id="SVGRepo_tracerCarrier"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      ></g>
+
+      <g id="SVGRepo_iconCarrier">
+        <g id="license">
+          <g>
+            <path d="M6,9C4.3,9,3,7.7,3,6s1.3-3,3-3s3,1.3,3,3S7.7,9,6,9z M6,5C5.4,5,5,5.4,5,6s0.4,1,1,1s1-0.4,1-1S6.6,5,6,5z"></path>
+          </g>
+          <g>
+            <path d="M24,24h-6.4L15,21.4V20h-3v-3H9v-3.3C8.4,13.9,7.7,14,7,14c-3.9,0-7-3.1-7-7s3.1-7,7-7s7,3.1,7,7c0,0.5,0,1-0.1,1.4 L24,18.6V24z M18.4,22H22v-2.6L11.6,9l0.2-0.6C11.9,8,12,7.5,12,7c0-2.8-2.2-5-5-5S2,4.2,2,7s2.2,5,5,5c0.7,0,1.4-0.1,2.1-0.4 l0.6-0.3l1.3,1.3V15h3v3h3v2.6L18.4,22z"></path>
+          </g>
+        </g>
+      </g>
+      
     </svg>
   ),
 };

@@ -23,7 +23,7 @@ import { TabLabel } from "@/components/Editor/Protos/TabLabel";
 import { ToastMsgInfo } from "@/components/Editor/Protos/ToastMsgInfo";
 import { useEditorMaybe } from "@grapesjs/react";
 import { css_beautify, html_beautify } from "js-beautify";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 
 export const SymbolCodeEditor = () => {
@@ -32,6 +32,11 @@ export const SymbolCodeEditor = () => {
     html: "",
     css: "",
   });
+  const codeRef = useRef(code);
+  const updateCode = (next) => {
+    codeRef.current = next;
+    setCode(next);
+  };
   const { isBusy, runWithBusy } = useBusy();
 
   useEffect(() => {
@@ -71,13 +76,14 @@ export const SymbolCodeEditor = () => {
       }).stringRules,
     );
 
-    setCode({
+    updateCode({
       html,
       css,
     });
   }, [editor]);
 
-  const save = async () => {
+  const save = async (nextCode = codeRef.current) => {
+    const currentCode = nextCode || codeRef.current;
     const sle = editor.getSelected();
     const symbolInf = getInfinitelySymbolInfo(sle);
     if (!symbolInf.isSymbol) {
@@ -85,7 +91,7 @@ export const SymbolCodeEditor = () => {
       return;
     }
 
-    const parsedDoc = new DOMParser().parseFromString(code.html, "text/html");
+    const parsedDoc = new DOMParser().parseFromString(currentCode.html, "text/html");
     // console.log('childern' , parsedDoc.body.children);
 
     if (parsedDoc.body.children.length > 1) {
@@ -109,14 +115,14 @@ export const SymbolCodeEditor = () => {
 
     const tid = toast.loading(<ToastMsgInfo msg={`Loading...`} />);
     const sharedCb = () => {
-      const newSymbol = symbolInf.symbol.replaceWith(code.html)[0];
-      reorderCss(editor, `${editor.getCss()} ${code.css}`);
+      const newSymbol = symbolInf.symbol.replaceWith(currentCode.html)[0];
+      reorderCss(editor, `${editor.getCss()} ${currentCode.css}`);
       initSymbol(symbolInf.mainId, editor);
       editor.trigger(
         `${InfinitelyEvents.symbols.update}:${symbolInf.mainId}`,
         symbolInf.mainId,
         sle,
-        JSON.stringify(editor.Parser.parseHtml(code.html).html),
+        JSON.stringify(editor.Parser.parseHtml(currentCode.html).html),
       );
       editor.trigger("block:update");
       preventSelectNavigation(editor, newSymbol);
@@ -135,11 +141,11 @@ export const SymbolCodeEditor = () => {
           await opfs.writeFiles([
             {
               path: defineRoot(`editor/symbols/${symbolInf.mainId}.html`),
-              content: code.html,
+              content: currentCode.html,
             },
             {
               path: defineRoot(`editor/symbols/${symbolInf.mainId}.css`),
-              content: code.css,
+              content: currentCode.css,
             },
           ]);
 
@@ -154,12 +160,12 @@ export const SymbolCodeEditor = () => {
     await doInWordpressAsync(async () => {
       await runWithBusy(async () => {
         try {
-          const htmlJson = editor.Parser.parseHtml(code.html).html;
+          const htmlJson = editor.Parser.parseHtml(currentCode.html).html;
           const res = await wp_update_symbol({
             projectId: getProjectId(),
             symbol_id: symbolInf.mainId,
             symbol_meta: {
-              css: code.css,
+              css: currentCode.css,
               html: htmlJson,
             },
           });
@@ -173,7 +179,7 @@ export const SymbolCodeEditor = () => {
               },
               {
                 path: `tmp/symbols/${symbolInf.mainId}/style.css`,
-                content: code.css,
+                content: currentCode.css,
               },
             ]);
             sharedCb();
@@ -194,14 +200,18 @@ export const SymbolCodeEditor = () => {
             title: <TabLabel icon={Icons.html({})} label="Html" />,
             content: (
               <CodeEditor
+                mcpEditorId="symbolCodeEditor.html"
+                mcpEditorLabel="Symbol code editor HTML"
+                mcpEditorSave={(value) => {
+                  const next = { ...codeRef.current, html: value };
+                  updateCode(next);
+                  return save(next);
+                }}
                 props={{
                   language: "html",
                   value: code.html,
                   onChange(value) {
-                    setCode({
-                      ...code,
-                      html: value,
-                    });
+                    updateCode({ ...codeRef.current, html: value });
                   },
                 }}
               />
@@ -211,14 +221,18 @@ export const SymbolCodeEditor = () => {
             title: <TabLabel icon={Icons.css({})} label="Css" />,
             content: (
               <CodeEditor
+                mcpEditorId="symbolCodeEditor.css"
+                mcpEditorLabel="Symbol code editor CSS"
+                mcpEditorSave={(value) => {
+                  const next = { ...codeRef.current, css: value };
+                  updateCode(next);
+                  return save(next);
+                }}
                 props={{
                   language: "css",
                   value: code.css,
                   onChange(value) {
-                    setCode({
-                      ...code,
-                      css: value,
-                    });
+                    updateCode({ ...codeRef.current, css: value });
                   },
                 }}
               />

@@ -12,7 +12,7 @@ const panels = {
   wordpress: WordpressPanel,
   themesBuilder: ThemesBuilderPanel,
   aiBuilder: AIBuilderPanel,
-  console : ConsolePanel
+  console: ConsolePanel,
 };
 
 export const ViewsPanel = () => {
@@ -22,6 +22,7 @@ export const ViewsPanel = () => {
     showsComponents.views[showsComponents.views.viewKey].supportNav;
 
   const Panel = panels[showsComponents.views.viewKey];
+  const aiActive = Panel === AIBuilderPanel;
   if (!Panel)
     return (
       <p className="text-white capitalize">
@@ -33,7 +34,21 @@ export const ViewsPanel = () => {
       <ShowIf condition={supportNav}>
         <PanelTitle />
       </ShowIf>
-      <Panel />
+      {/*
+        The AI chat is kept mounted while another view is open. Switching views
+        used to unmount Chats, which dropped the open conversation and any
+        answer that was still streaming; hiding it keeps both alive, exactly
+        like the Chats/Preferences tabs.
+      */}
+      <div
+        className={aiActive ? "h-full min-h-0" : "hidden"}
+        aria-hidden={!aiActive}
+      >
+        <AIBuilderPanel />
+      </div>
+      <ShowIf condition={!aiActive}>
+        <Panel />
+      </ShowIf>
     </main>
   );
 };

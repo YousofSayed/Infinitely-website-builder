@@ -1,6 +1,10 @@
 import { sharedLayerState, isLayerSelectedSelector } from "@/helpers/atoms";
 import { addClickClass, uniqueID } from "@/helpers/cocktail";
-import { initToolbar } from "@/helpers/functions";
+import {
+  initToolbar,
+  preventSelectNavigation,
+  renderToolbar,
+} from "@/helpers/functions";
 import { refType } from "@/helpers/jsDocs";
 import { Icons } from "@/components/Icons/Icons";
 import { Input } from "@/components/Editor/Protos/Input";
@@ -12,6 +16,8 @@ import { Tooltip } from "react-tooltip";
 import { useSetRecoilState, useRecoilValue, useRecoilCallback } from "recoil";
 import { isBoolean, isString } from "lodash";
 import { ShowIf } from "@/components/ShowIf";
+import { SwitchButton } from "@/components/Protos/SwitchButton";
+import { InfinitelyEvents } from "@/constants/infinitelyEvents";
 
 export const Layer = memo(
   ({
@@ -63,12 +69,12 @@ export const Layer = memo(
         editor.Components?.getById?.(safeLayerId) ||
         wrapper.find?.(`#${safeLayerId}`)[0]
       );
-    }, [editor, safeLayerId]);
+    }, [editor, safeLayerId, tick]);
 
     useEffect(() => {
       if (!layer) return;
       setLayerProps(layer.props?.() || {});
-    }, [layer]);
+    }, [layer, tick]);
 
     const childModelsLength = layer?.components?.()?.models?.length || 0;
 
@@ -92,7 +98,7 @@ export const Layer = memo(
       return () => {
         window.removeEventListener("click", callback);
       };
-    }, []);
+    }, [tick]);
 
     useEffect(() => {
       if (!editor || !layer || !safeLayerId) return;
@@ -115,22 +121,23 @@ export const Layer = memo(
       return () => {
         editor.off("component:selected", openIfAncestorOfSelected);
       };
-    }, [editor, layer, safeLayerId]);
+    }, [editor, layer, safeLayerId, tick]);
 
     useEffect(() => {
       if (!isSelected) {
         setTools([]);
       }
-    }, [isSelected]);
+    }, [isSelected, tick]);
 
     useEffect(() => {
       if (!editor || !isSelected || !layer) return;
+      // alert('from scroll');
       willScrollRef.current?.scrollIntoView({
         behavior: "smooth",
         block: "center",
         inline: "start",
       });
-    }, [editor, isSelected, layer, isOpentNested]);
+    }, [editor, isSelected, layer, isOpentNested, tick]);
 
     const openNested = () => {
       setOpenNested(!isOpentNested);
@@ -173,7 +180,7 @@ export const Layer = memo(
       const currentIndex = layer.index();
       const parent = layer.parent().components();
       if (!isAfter && movedCmp && currentIndex == movedCmp?.index?.() + 1) {
-        toast.warn("ahahha");
+        // toast.warn("ahahhahahah3");
         return;
       }
 
@@ -194,7 +201,7 @@ export const Layer = memo(
     return (
       <section
         id={layer.getId()}
-        className={`flex flex-col gap-2 items-center justify-between mb-2 rounded-lg border-transparent`}
+        className={`flex flex-col shrink-0  w-full gap-2 items-center justify-between mb-2 rounded-lg border-transparent`}
       >
         <section
           ref={willScrollRef}
@@ -218,6 +225,11 @@ export const Layer = memo(
           }}
           onClick={(ev) => {
             ev.stopPropagation();
+            if (!layer.props().selectable) {
+              toast.warn(<ToastMsgInfo msg={"This layer is not selectable"} />);
+              return;
+            }
+
             if (isSelected) {
               editor.Layers.setLayerData(layer, { selected: false });
             } else {
@@ -228,7 +240,7 @@ export const Layer = memo(
             ...style,
             background: isSelected ? "#2563eb" : "",
           }}
-          className={`group layer relative flex items-center justify-between w-full p-3 rounded-md
+          className={`group !shrink-0 grow layer relative flex items-center justify-between w-full min-w-full p-3 rounded-md
           transition-colors duration-150 hover:bg-surface-tertiary
           ${
             isOpentNested && getLayerLength(layer)
@@ -302,6 +314,8 @@ export const Layer = memo(
                 return;
               }
 
+
+
               const draggedBlock = editor.Blocks.getDragBlock();
 
               // Read state imperatively to avoid re-renders
@@ -313,7 +327,7 @@ export const Layer = memo(
                 : editor.getWrapper().find(`#${sharedLayer?.id}`)[0];
 
               const blockComponentType =
-                draggedBlock?.attributes?.content?.type;
+                draggedBlock?.attributes?.content?.type || draggedBlock?.attributes?.type;
 
               // const blockComponentTagName = editor.DomComponents.getTypes(
               //   blockComponentType,
@@ -323,6 +337,12 @@ export const Layer = memo(
               //     {},
               //   ),
               // );
+
+              console.log(
+                "blockComponentType : ",
+                blockComponentType,
+                draggedBlock,
+              );
 
               const allowedDropComponent = editor.DomComponents.getTypes()
                 .map((t) => ({
@@ -336,6 +356,7 @@ export const Layer = memo(
                 .find((t) => t?.tagName === layerProps.droppable);
 
               const blockComponentIsValidDroppable = allowedDropComponent;
+                // alert('aall is goood')
 
               console.log(
                 "blockComponentTagName",
@@ -373,7 +394,7 @@ export const Layer = memo(
                 !blockComponentIsValidDroppable &&
                 !isBoolean(layerProps.droppable)
               ) {
-                toast.warn(<ToastMsgInfo msg={"Not allowed 1"} />);
+                toast.warn(<ToastMsgInfo msg={"Not allowed"} />);
                 return;
               }
 
@@ -395,6 +416,7 @@ export const Layer = memo(
               !movedCmpParent.components().models.length
                 ? sharedLayer?.setState?.(false)
                 : null;
+
             }}
             className="absolute left-0 bottom-[0] w-[85%] h-[15px] rounded-bl-lg rounded-br-lg bg-purple-500 z-[2] opacity-[0] transition-opacity"
           ></div>
@@ -413,6 +435,7 @@ export const Layer = memo(
                 {Icons.arrow(isSelected ? "white" : "")}
               </button>
             )}
+
             <section
               className="flex gap-2 items-center"
               onDoubleClick={(ev) => {
@@ -457,6 +480,11 @@ export const Layer = memo(
                     ev.stopPropagation();
                     ev.preventDefault();
                     setShowInput(false);
+                    // editor.refresh({tools:true});
+                    // editor.Canvas.refresh({all:true,spots:true});
+                    initToolbar(editor, layer);
+                    editor.Layers.setLayerData(layer, { hovered: false });
+                    editor.Layers.setLayerData(layer, { hovered: true });
                   }}
                   value={layer.getName()}
                   onInput={(ev) => {
@@ -480,6 +508,21 @@ export const Layer = memo(
                 {Icons.hidden({ strokeColor: "white", width: 20 })}
               </i>
             )}
+
+            <ShowIf condition={!layer?.props?.()?.selectable}>
+              {() => (
+                <>
+                  <SwitchButton
+                    id={`${layer.getId()}-selectable`}
+                    defaultValue={layer?.props?.()?.selectable}
+                    onSwitch={(val) => {
+                      layer.set("selectable", val);
+                      editor.trigger(InfinitelyEvents.traits.update_props);
+                    }}
+                  />
+                </>
+              )}
+            </ShowIf>
 
             <ShowIf
               condition={layer?.getType?.()?.toLowerCase?.() !== "wrapper"}
@@ -518,7 +561,7 @@ export const Layer = memo(
                   opacity={1}
                   clickable
                   anchorSelect={`#${layer.getId()}-tb`}
-                  className="bg-[var(--color-surface-main)!important] flex flex-col shadow-lg shadow-slate-900 border-[2px] rounded-[.5rem!important] border-border-default z-[5000]"
+                  className="bg-[var(--color-surface-main)!important]  flex flex-col !items-center !justify-center shadow-lg shadow-slate-900 border-[2px] rounded-[.5rem!important] border-border-default z-[5000]"
                   place="right-end"
                   closeEvents={{ click: true, blur: true, dblclick: true }}
                   globalCloseEvents={{
@@ -528,26 +571,28 @@ export const Layer = memo(
                     resize: true,
                   }}
                 >
-                  {tools.map((tool, i) => {
-                    return (
-                      <span
-                        key={i}
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          addClickClass(ev.currentTarget, "click");
-                          typeof tool.command === "string"
-                            ? editor.runCommand(tool.command)
-                            : tool.command(editor);
-                        }}
-                        className="flex h-full items-center gap-2 cursor-pointer transition-colors hover:bg-blue-500 font-semibold p-2 rounded-lg"
-                      >
-                        <i
-                          className="w-[100%] [&_svg]:w-[20px] text-white flex justify-center items-center"
-                          dangerouslySetInnerHTML={{ __html: tool.label }}
-                        ></i>
-                      </span>
-                    );
-                  })}
+                  <div className="flex flex-col gap-2 items-center h-full w-full">
+                    {tools.map((tool, i) => {
+                      return (
+                        <span
+                          key={i}
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            addClickClass(ev.currentTarget, "click");
+                            typeof tool.command === "string"
+                              ? editor.runCommand(tool.command)
+                              : tool.command(editor);
+                          }}
+                          className="flex h-full  w-fit items-center gap-2 cursor-pointer transition-colors hover:bg-blue-500 font-semibold p-2 rounded-lg"
+                        >
+                          <i
+                            className="w-[100%] [&_svg]:w-[20px] text-white flex justify-center items-center"
+                            dangerouslySetInnerHTML={{ __html: tool.label }}
+                          ></i>
+                        </span>
+                      );
+                    })}
+                  </div>
                 </Tooltip>
               )}
 
@@ -577,7 +622,7 @@ export const Layer = memo(
                 ? `calc(100% - ${layer.components().models.length}px)`
                 : `100%`,
             }}
-            className={`child flex min-h-full ${
+            className={`child flex w-full shrink-0 min-w-full min-h-full ${
               isOpentNested &&
               "border-l-2 border-l-slate-600 hover:border-l-blue-600 rounded-bl-lg pl-[8px]"
             } flex-col self-end justify-end transition-colors`}

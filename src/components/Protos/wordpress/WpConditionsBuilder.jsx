@@ -95,7 +95,7 @@ const ConditionBuilder = ({
         optionName: "inf_config",
         merge: true,
       });
-      
+
       setIsChanged(false);
       toast.update(tid, {
         render: (
@@ -184,11 +184,11 @@ const ConditionBuilder = ({
   };
 
   return (
-    <section className="h-full w-full max-h-full bg-surface-secondary p-2 overflow-y-auto hideScrollBar overflow-x-hidden flex flex-col gap-2">
+    <section className="h-full w-full max-h-full bg-surface-secondary p-2 overflow-y-auto hideScrollBar overflow-x-hidden flex flex-col gap-2 auto-animate">
       {/* Header / Navigation */}
       <header className="flex gap-2 sticky top-0 left-0 z-50">
         <section
-          className="w-full bg-surface-tertiary p-3 rounded-lg flex items-center justify-between cursor-pointer transition-all hover:bg-brand-primary"
+          className="w-full bg-surface-tertiary p-3 rounded-lg flex items-center justify-between gap-2 overflow-hidden cursor-pointer transition-all hover:bg-brand-primary"
           onClick={() => {
             setCurrentConditionId(null);
             setConditionsBase({});
@@ -198,16 +198,10 @@ const ConditionBuilder = ({
             <i className="block rotate-90">
               <Icons.arrow />
             </i>
-            <h1 className="text-text-primary font-semibold capitalize select-none">
+            <h1 className="text-text-primary font-semibold capitalize select-none text-nowrap">
               Go To Conditions
             </h1>
           </div>
-
-          {isChanged && (
-            <span className="text-xs text-yellow-500 font-medium animate-pulse">
-              ● Unsaved Changes
-            </span>
-          )}
         </section>
 
         <Button
@@ -219,8 +213,14 @@ const ConditionBuilder = ({
         </Button>
       </header>
 
+      {isChanged && (
+        <span className="text-xs text-yellow-500  bg-surface-tertiary p-2 rounded-lg font-medium animate-pulse text-nowrap">
+          ● Unsaved Changes
+        </span>
+      )}
+
       {/* Condition Name */}
-      <div className="flex flex-col gap-2 bg-surface-secondary rounded-lg p-2">
+      <div className="flex flex-col gap-2 bg-surface-secondary rounded-lg ">
         <MiniTitle className="w-fit !font-medium">Condition Name</MiniTitle>
         <Input
           className="bg-surface-tertiary"
@@ -376,6 +376,9 @@ const ConditionBuilder = ({
 // ═══════════════════════════════════════════
 // LIST VIEW: All Conditions
 // ═══════════════════════════════════════════
+// ═══════════════════════════════════════════
+// LIST VIEW: All Conditions
+// ═══════════════════════════════════════════
 export const WpConditionsBuilder = () => {
   const projectId = getProjectId();
   const [loading, setLoading] = useState(true);
@@ -456,12 +459,13 @@ export const WpConditionsBuilder = () => {
   };
 
   const upload = async () => {
-    if (!inputRef.current?.files?.length) return;
-    inputRef.current.value = null;
+    // 🔥 FIX: grab the file BEFORE resetting the input,
+    // otherwise files[0] is always undefined and import never worked
+    const file = inputRef.current?.files?.[0];
+    if (!file) return;
 
     const tid = toast.loading(<ToastMsgInfo msg="Uploading condition..." />);
     try {
-      const file = inputRef.current.files[0];
       const data = await file.text();
       const parsed = JSON.parse(data);
 
@@ -476,6 +480,9 @@ export const WpConditionsBuilder = () => {
         },
       });
 
+      // reset AFTER reading, so the same file can be imported again
+      inputRef.current.value = null;
+
       toast.done(tid);
       toast.success(<ToastMsgInfo msg="Condition uploaded successfully 💙" />);
     } catch (error) {
@@ -483,6 +490,39 @@ export const WpConditionsBuilder = () => {
       toast.error(<ToastMsgInfo msg="Invalid JSON file 😥" />);
     }
   };
+
+  // ✅ NEW: your exact same "add condition" UI, extracted so it can be
+  // rendered in BOTH states (empty + populated). Only one branch is ever
+  // mounted at a time, so the single hidden file input / ref is safe.
+  const addConditionControls = (
+    <>
+      <section className="flex gap-2 w-full">
+        <Input
+          placeholder="Condition name"
+          value={newConditionName}
+          onInput={(e) => setNewConditionName(e.target.value)}
+          className="text-center bg-surface-tertiary w-full"
+          onKeyUp={(e) => e.key === "Enter" && addNewCondition()}
+        />
+        <SmallButton onClick={() => inputRef.current?.click()}>
+          <Icons.upload width="20" height="20" strokeColor="white" />
+        </SmallButton>
+        <input
+          type="file"
+          hidden
+          ref={inputRef}
+          accept=".json"
+          onChange={upload}
+        />
+      </section>
+      <Button
+        className="text-white justify-center font-semibold bg-surface-tertiary hover:bg-brand-primary transition-colors w-full "
+        onClick={addNewCondition}
+      >
+        Add Condition
+      </Button>
+    </>
+  );
 
   if (currentConditionId) {
     return (
@@ -499,75 +539,82 @@ export const WpConditionsBuilder = () => {
     <main className="w-full h-full max-h-full overflow-y-auto hideScrollBar flex flex-col gap-2 p-2 bg-surface-secondary animate-to-go">
       <ShowIf condition={Object.keys(conditions || {}).length > 0 && !loading}>
         {() => (
-          <nav className="flex flex-col gap-2 w-full h-full animate-to-go">
-            {Object.entries(conditions || {}).map(
-              ([conditionId, condition]) => (
-                <section
-                  key={conditionId}
-                  className="
-                  group cursor-pointer flex items-center justify-between gap-2
-                  bg-surface-tertiary !p-2 transition-all rounded-lg
-                  hover:bg-brand-primary
-                  has-[.action-area:hover]:bg-surface-tertiary
-                "
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    e.preventDefault();
-                    setCurrentConditionId(conditionId);
-                    // 🔥 FIX: Pass the whole object to local state
-                    setCurrentConditions({ [conditionId]: condition });
-                  }}
-                >
-                  <h1 className="text-white capitalize font-semibold text-lg pointer-events-none">
-                    {condition?.inf_condition_name || "Unnamed Condition"}
-                  </h1>
+          <>
+            {/* ✅ NEW: add / import more conditions even when the list isn't empty */}
+            <section className="flex flex-col gap-2 w-full shrink-0">
+              {addConditionControls}
+            </section>
 
-                  <section className="flex items-center gap-3">
-                    <div className="action-area flex gap-2 bg-surface-secondary p-1 rounded-lg">
-                      <SmallButton
-                        className="shrink-0 !p-1.5 w-fit"
-                        tooltipTitle="Copy Condition Id"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          navigator.clipboard.writeText(conditionId);
-                          toast.success(<ToastMsgInfo msg="ID copied!" />);
-                        }}
-                      >
-                        <Icons.copy fill="white" height={18} width={18} />
-                      </SmallButton>
+            <nav className="flex flex-col gap-2 w-full h-full animate-to-go">
+              {Object.entries(conditions || {}).map(
+                ([conditionId, condition]) => (
+                  <section
+                    key={conditionId}
+                    className="
+                    group cursor-pointer flex items-center justify-between gap-2
+                    bg-surface-tertiary !p-2 transition-all rounded-lg
+                    hover:bg-brand-primary
+                    has-[.action-area:hover]:bg-surface-tertiary
+                  "
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      setCurrentConditionId(conditionId);
+                      // 🔥 FIX: Pass the whole object to local state
+                      setCurrentConditions({ [conditionId]: condition });
+                    }}
+                  >
+                    <h1 className="text-white capitalize font-semibold text-lg pointer-events-none">
+                      {condition?.inf_condition_name || "Unnamed Condition"}
+                    </h1>
 
-                      <SmallButton
-                        className="shrink-0 !p-1.5 w-fit"
-                        tooltipTitle="Export Condition"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          exportCondition(conditionId);
-                        }}
-                      >
-                        {Icons.export("white", undefined, 18, 18)}
-                      </SmallButton>
+                    <section className="flex items-center gap-3">
+                      <div className="action-area flex gap-2 bg-surface-secondary p-1 rounded-lg">
+                        <SmallButton
+                          className="shrink-0 !p-1.5 w-fit"
+                          tooltipTitle="Copy Condition Id"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            navigator.clipboard.writeText(conditionId);
+                            toast.success(<ToastMsgInfo msg="ID copied!" />);
+                          }}
+                        >
+                          <Icons.copy fill="white" height={18} width={18} />
+                        </SmallButton>
 
-                      <SmallButton
-                        className="shrink-0 !p-1.5 w-fit hover:!bg-[crimson]"
-                        tooltipTitle="Delete Condition"
-                        tooltipClassName="!bg-[crimson]"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          removeCondition(conditionId);
-                        }}
-                      >
-                        <Icons.delete />
-                      </SmallButton>
-                    </div>
+                        <SmallButton
+                          className="shrink-0 !p-1.5 w-fit"
+                          tooltipTitle="Export Condition"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            exportCondition(conditionId);
+                          }}
+                        >
+                          {Icons.export("white", undefined, 18, 18)}
+                        </SmallButton>
 
-                    <i className="arrow -rotate-90 cursor-pointer block">
-                      <Icons.arrow />
-                    </i>
+                        <SmallButton
+                          className="shrink-0 !p-1.5 w-fit hover:!bg-[crimson]"
+                          tooltipTitle="Delete Condition"
+                          tooltipClassName="!bg-[crimson]"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeCondition(conditionId);
+                          }}
+                        >
+                          <Icons.delete />
+                        </SmallButton>
+                      </div>
+
+                      <i className="arrow -rotate-90 cursor-pointer block">
+                        <Icons.arrow />
+                      </i>
+                    </section>
                   </section>
-                </section>
-              ),
-            )}
-          </nav>
+                ),
+              )}
+            </nav>
+          </>
         )}
       </ShowIf>
 
@@ -578,31 +625,7 @@ export const WpConditionsBuilder = () => {
           <h1 className="text-2xl font-bold animate-pulse text-slate-200">
             No conditions found
           </h1>
-          <section className="flex gap-2 w-full">
-            <Input
-              placeholder="Condition name"
-              value={newConditionName}
-              onInput={(e) => setNewConditionName(e.target.value)}
-              className="text-center bg-surface-tertiary w-full"
-              onKeyUp={(e) => e.key === "Enter" && addNewCondition()}
-            />
-            <SmallButton onClick={() => inputRef.current?.click()}>
-              <Icons.upload width="20" height="20" strokeColor="white" />
-            </SmallButton>
-            <input
-              type="file"
-              hidden
-              ref={inputRef}
-              accept=".json"
-              onChange={upload}
-            />
-          </section>
-          <Button
-            className="text-white justify-center font-semibold bg-surface-tertiary hover:bg-brand-primary transition-colors w-full "
-            onClick={addNewCondition}
-          >
-            Add Condition
-          </Button>
+          {addConditionControls}
         </section>
       </ShowIf>
 

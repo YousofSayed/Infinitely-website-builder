@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 import icons from "./public/icons/icons.json" with { type: "json" };
 import mkcert from "vite-plugin-mkcert";
+import tailwindcss from "@tailwindcss/vite";
 import path from "path";
 
 // Main app chunks - aggressive splitting for optimal caching
@@ -77,14 +78,31 @@ export default defineConfig({
     global: "globalThis",
   },
 
+  // server: {
+  //   https: true,
+  //   port: 5173,
+  //   strictPort: true,
+  // },
+
   server: {
     https: true,
+    host: "127.0.0.1",
     port: 5173,
     strictPort: true,
+
+    watch: {
+      usePolling: false,
+    },
+
+    hmr: {
+      protocol: "wss",
+      host: "localhost",
+      clientPort: 5173,
+    },
   },
 
   optimizeDeps: {
-    exclude: ["@grapesjs/react", "grapesjs"],
+    exclude: ["@grapesjs/react", "grapesjs", "tailwindcss-iso"],
 
     rolldownOptions: {
       define: {
@@ -101,7 +119,7 @@ export default defineConfig({
         find: "@welldone-software/why-did-you-render",
         replacement: path.resolve(
           import.meta.dirname,
-          "node_modules/vite/dist/client/env.mjs"
+          "node_modules/vite/dist/client/env.mjs",
         ),
       },
       {
@@ -117,6 +135,7 @@ export default defineConfig({
 
   plugins: [
     mkcert(),
+    tailwindcss(),
     react(),
 
     VitePWA({
@@ -205,7 +224,6 @@ export default defineConfig({
   },
 });
 
-
 // import { defineConfig } from "vite";
 // import react from "@vitejs/plugin-react";
 // import { VitePWA } from "vite-plugin-pwa";
@@ -283,7 +301,6 @@ export default defineConfig({
 //     outDir: "dist",
 //   },
 // });
-
 
 // // vite.config.js
 // import { defineConfig } from "vite";

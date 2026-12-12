@@ -1,16 +1,11 @@
 import { inf_class_name } from "@/constants/shared";
 import {
-  cmpRulesState,
   currentElState,
   editorStt,
   ruleState,
   selectorState,
 } from "@/helpers/atoms";
-import {
-  getComponentRules,
-  getCurrentMediaDevice,
-  getCurrentSelector,
-} from "@/helpers/functions";
+import { getCurrentMediaDevice, getCurrentSelector } from "@/helpers/functions";
 import { Icons } from "@/components/Icons/Icons";
 import { SmallButton } from "@/components/Editor/Protos/SmallButton";
 import { useEditorMaybe } from "@grapesjs/react";
@@ -24,6 +19,7 @@ import React, {
 } from "react";
 import { useRecoilState, useRecoilValue } from "recoil";
 import { isFunction } from "lodash";
+import { getCachedClassRules } from "@/helpers/rulesCache";
 
 /**
  *
@@ -67,9 +63,23 @@ export const Choices = memo(
     const [active, setActive] = useState(false);
     const [keyword, setKeyword] = useState("");
     const currentIndex = useRef(-1);
-    const [cmpRules, setCmpRules] = useRecoilState(cmpRulesState);
     const [notifiers, setNotifiers] = useState({});
     const [rule, setRule] = useRecoilState(ruleState);
+
+    /**
+     * Rules used ONLY for the notifier dots of this panel. They are
+     * deliberately NOT written to the global `cmpRules` atom - that atom has
+     * a single owner (GJEditor), and two writers were fighting over it.
+     *
+     * The panel needs ONE thing: "does this class have a rule for the
+     * current device?". The stylesheet index already buckets every rule by
+     * class name, so the answer is one map lookup per class. The old path
+     * (`getCachedComponentRules({ nested: true })`) walked the whole subtree
+     * of the selected component and parsed a selector for every attribute of
+     * every descendant - that was the freeze when the user switched the
+     * selection while this panel was open.
+     */
+    const [localClassRules, setLocalClassRules] = useState([]);
 
     const selectingCallback = useCallback(() => {
       if (isExternal) return;
@@ -108,56 +118,58 @@ export const Choices = memo(
       if (isExternal) return;
       const newNotifiers = {};
       const currentMedia = getCurrentMediaDevice(editor);
+      const currentParams = currentMedia?.atRuleParams;
 
-      for (const rule of cmpRules) {
-        let keyword;
+      for (const bucket of localClassRules) {
+        const matched = bucket.rules.some((rule) => {
+          // A media rule belongs to the device only when its params are the
+          // params of the current device.
+          if (rule.atRuleType) {
+            return rule.atRuleParams == currentParams;
+          }
 
-        if (
-          rule.atRuleType &&
-          rule.atRuleParams == currentMedia.atRuleParams &&
-          keywords.some((item) => {
-            const className = rule.rule
-              .match(/\..+\{/gi)?.[0]
-              ?.replace?.(".", "")
-              ?.replace?.("{", "");
+          // A rule without an at-rule belongs to the device only when the
+          // device has no media condition either.
+          return Boolean(rule.atRuleParams) == Boolean(currentParams);
+        });
 
-            const cond = item == className || className.startsWith(`${item}:`);
-            cond && (keyword = item);
-            return cond;
-          })
-        ) {
-          newNotifiers[keyword] = true;
-        } else if (
-          !rule.atRuleType &&
-          Boolean(rule.atRuleParams) == Boolean(currentMedia.atRuleParams) &&
-          keywords.some((item) => {
-            const className = rule.rule
-              .match(/\..+\{/gi)?.[0]
-              ?.replace?.(".", "")
-              ?.replace?.("{", "");
-
-            const cond = item == className || className.startsWith(`${item}:`);
-            cond && (keyword = item);
-            return cond;
-          })
-        ) {
-          newNotifiers[keyword] = true;
+        if (matched) {
+          newNotifiers[bucket.className] = true;
         }
       }
 
-      setNotifiers(newNotifiers);
+      // 🚀 Only update state if notifications actually changed - this function
+      // re-runs on every selection, and always writing a fresh object forced a
+      // pointless re-render of the class chips.
+      setNotifiers((prev) => {
+        const prevKeys = Object.keys(prev).filter((k) => prev[k]);
+        const newKeys = Object.keys(newNotifiers).filter(
+          (k) => newNotifiers[k],
+        );
+        if (
+          prevKeys.length === newKeys.length &&
+          prevKeys.every((k) => newNotifiers[k])
+        ) {
+          return prev;
+        }
+        return newNotifiers;
+      });
     };
 
     useEffect(() => {
       if (isExternal) return;
       if (!enableSelecting) return;
-      if (!(editor && cmpRules.length)) return;
+      if (!(editor && localClassRules.length)) {
+        setNotifiers((prev) => (Object.keys(prev).length ? {} : prev));
+        return;
+      }
       makeNotifiers();
       editor.on("device:change", makeNotifiers);
+      // editor.on("undo", makeNotifiers);
       return () => {
         editor.off("device:change", makeNotifiers);
       };
-    }, [cmpRules, editor, sle, keywords, isExternal]);
+    }, [localClassRules, editor, sle, keywords, isExternal]);
 
     useEffect(() => {
       if (isExternal) return;
@@ -173,17 +185,41 @@ export const Choices = memo(
       };
     }, [selector, active, sle, editor, keywords, isExternal]);
 
+    // 🚀 PERF + CORRECTNESS: this component used to WRITE the global
+    // `cmpRules` atom with the rules of the selected component AND all of its
+    // descendants, while GJEditor writes the same atom with the rules of the
+    // selected component only. Two writers, two different contents, two
+    // different timings -> the atom flipped back and forth on every
+    // selection, which re-rendered every subscriber and made the media
+    // "notifier" dot appear and disappear (the blue dot on the desktop
+    // device icon).
+    //
+    // The global atom now has ONE owner (GJEditor). This component computes
+    // the rules it needs for the notifiers locally, from the shared class
+    // index (no serialization, no CSS parse, no subtree walk - the cache
+    // returns the same array while nothing changed).
     useEffect(() => {
       if (isExternal) return;
       if (!editor) return;
-      setCmpRules(
-        getComponentRules({
+
+      // 🚀 The lookup is a map lookup per class (the stylesheet index is
+      // already parsed and cached), so it runs SYNCHRONOUSLY. It used to be
+      // deferred to an idle callback - with the old, expensive subtree walk
+      // that was the right call, but it also meant the notifier dot of the
+      // new selection only appeared after the user stopped clicking, and
+      // every new selection cancelled the pending one.
+      const result =
+        // {
+        //     rules: [],
+        //     stringRules: "",
+        //   } ||
+        getCachedClassRules({
           editor,
-          cmp: editor.getSelected(),
-          nested: true,
-        }).rules,
-      );
-    }, [editor, keywords, isExternal]);
+          classNames: keywords,
+        });
+
+      setLocalClassRules((prev) => (prev === result ? prev : result));
+    }, [editor, keywords, isExternal, sle]);
 
     const finalActiveIndex = isExternal
       ? externalActiveIndex
@@ -194,7 +230,7 @@ export const Choices = memo(
 
     return (
       <section
-        className={`w-full gap-2 auto-animate flex items-center p-1 rounded-lg  ${
+        className={`w-full gap-2  flex items-center p-1 rounded-lg  ${
           className ? className : "bg-surface-tertiary"
         }`}
       >
@@ -245,9 +281,11 @@ export const Choices = memo(
                     setSelector(valueWithoutDot ? "" : `.${kw}`);
                   }}
                   key={i}
-                  className={`text-nowrap break-all relative custom-font-size group px-[20px] w-fit cursor-pointer select-none shrink-0 py-2 text-white ${stateClasses} transition-all rounded-lg font-semibold ${customClasses}`}
+                  className={`relative max-w-full   custom-font-size group px-[20px] w-fit cursor-pointer select-none shrink-0 py-2 text-white ${stateClasses} transition-all rounded-lg font-semibold ${customClasses}`}
                 >
-                  {kw}
+                  <span className="block text-nowrap overflow-x-auto hideScrollBar overflow-y-hidden">
+                    {kw}
+                  </span>
 
                   {enableClose && (
                     <i

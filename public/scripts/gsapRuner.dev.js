@@ -10,6 +10,63 @@ if (!gsap) {
 gsap.registerPlugin(ScrollTrigger);
 gsap.registerPlugin(SplitText);
 
+/* -------------------------------------------------------------------------- */
+/* Scroll performance (canvas side, editor only - this file never ships).
+   - ScrollTrigger: limit the callback rate so a fast scroll cannot queue a
+     callback per scroll event for every trigger instance.
+   - GSAP ticker: run at 30fps WHILE the user scrolls (the scroll itself is
+     the expensive part on heavy pages) and restore the full rate as soon as
+     the scroll stops, so idle animations stay smooth. */
+(() => {
+  if (!gsap) return;
+
+  try {
+    if (window.ScrollTrigger) {
+      ScrollTrigger.config({ limitCallbacks: true });
+    }
+  } catch (error) {
+    // ignore
+  }
+
+  const SCROLL_FPS = 30;
+  const IDLE_MS = 180;
+
+  let scrolling = false;
+  let timer = 0;
+  let originalFps = null;
+
+  const setFps = (fps) => {
+    try {
+      if (originalFps == null) originalFps = gsap.ticker.fps();
+      gsap.ticker.fps(fps);
+    } catch (error) {
+      // ignore
+    }
+  };
+
+  const endScroll = () => {
+    if (!scrolling) return;
+    scrolling = false;
+    clearTimeout(timer);
+    setFps(originalFps || 60);
+  };
+
+  const startScroll = () => {
+    if (!scrolling) {
+      scrolling = true;
+      setFps(SCROLL_FPS);
+    }
+
+    clearTimeout(timer);
+    timer = setTimeout(endScroll, IDLE_MS);
+  };
+
+  window.addEventListener("scroll", startScroll, {
+    capture: true,
+    passive: true,
+  });
+})();
+
 /**
  * @type {{[key:string] : gsap.core.Tween[] | gsap.core.Timeline }}
  */
@@ -46,7 +103,7 @@ function CompileMotion(
   motion,
   paused = false,
   isInstance = false,
-  removeMarkers = true // this is just in bridge.js for final build (production)
+  removeMarkers = true, // this is just in bridge.js for final build (production)
 ) {
   /**
    * @type {{
@@ -65,8 +122,9 @@ function CompileMotion(
     timeline: {},
     fromTo: [],
   };
-  const attribute = `[${motion?.isInstance ? `motion-instance-id` : `motion-id`
-    }=${motion.id}]`;
+  const attribute = `[${
+    motion?.isInstance ? `motion-instance-id` : `motion-id`
+  }=${motion.id}]`;
 
   const parseObjValue = (obj = {}) => {
     return Object.fromEntries(
@@ -84,8 +142,8 @@ function CompileMotion(
             return [key, parseObjValue(value)];
           } else if (
             key.startsWith("on") &&
-            /on[A-Z]/gi.test(key) &&
-            !key.toLocaleLowerCase().endsWith("params")
+            /^on[A-Z]/.test(key) &&
+            !key.toLowerCase().endsWith("params")
           ) {
             const isFn = isFunction(value);
             value =
@@ -107,7 +165,7 @@ function CompileMotion(
               : value,
           ];
         })
-        .filter(Boolean)
+        .filter(Boolean),
     );
   };
 
@@ -176,12 +234,13 @@ function CompileMotion(
  * @param {SplitText.Vars} tweens
  */
 function createSplitText(motion, splitTextVars) {
-  const attribute = `[${motion?.isInstance ? `motion-instance-id` : `motion-id`
-    }=${motion.id}]`;
+  const attribute = `[${
+    motion?.isInstance ? `motion-instance-id` : `motion-id`
+  }=${motion.id}]`;
 
   const split = new SplitText(
     motion.splitTextSelector.replaceAll("self", attribute),
-    splitTextVars
+    splitTextVars,
   );
 
   return split;
@@ -262,7 +321,7 @@ function CreateGsap(motion, paused = false) {
       if (!document.querySelectorAll(selector).length) {
         // console.warn('A7a mafesh elements hena');
         console.warn(
-          `Infinitely : No element with this selector : ${selector} founded`
+          `Infinitely : No element with this selector : ${selector} founded`,
         );
 
         // return;
@@ -278,7 +337,7 @@ function CreateGsap(motion, paused = false) {
       if (!document.querySelectorAll(selector).length) {
         // console.warn('A7a mafesh elements hena');
         console.warn(
-          `Infinitely : No element with this selector : ${selector} founded`
+          `Infinitely : No element with this selector : ${selector} founded`,
         );
 
         // return;
@@ -318,7 +377,7 @@ function gsapRun(ev) {
     console.log(
       previousMotion == JSON.stringify(motion),
       previousMotion,
-      JSON.stringify(motion)
+      JSON.stringify(motion),
     );
 
     if (!isRunAllEvent) {
@@ -333,7 +392,7 @@ function gsapRun(ev) {
               methods,
               props,
             },
-          })
+          }),
         );
         window.parent.gsapRunner = false;
         return;
@@ -420,17 +479,19 @@ async function gsapRunAll(ev) {
 
     index++;
     return new Promise((res, rej) => {
-      setTimeout(async () => {
+      requestAnimationFrame(() => setTimeout(async () => {
         try {
           window.parent.gsapRunner = false;
           res(await handler());
         } catch (error) {
           rej(false);
         }
-      }, 10);
+      }, 0));
     });
   };
 
+  // Defer the very first motion so the click/hover paints first.
+  await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
   return await handler();
 
   // Object.values(motions).forEach((motion) => {
@@ -491,17 +552,18 @@ async function gsapKillAll(ev) {
     index++;
 
     return new Promise((res, rej) => {
-      setTimeout(async () => {
+      requestAnimationFrame(() => setTimeout(async () => {
         try {
           res(await handler());
         } catch (error) {
           rej(false);
         }
-      }, 10);
+      }, 0));
     });
   };
+  await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
   return await handler();
-  // Object.values(motions).forEach((motion) => {
+// Object.values(motions).forEach((motion) => {
   //   console.log("motion killing - 1 : ", motion.id, motion);
   //   // if (!gsapTween[motion.id]) return;
   //   console.log("motion killing - 2 : ", motion.id, motion);
@@ -544,16 +606,26 @@ async function gsapKillAll(ev) {
 
 window.parent.addEventListener("gsap:run", gsapRun);
 
-window.parent.addEventListener("gsap:all:run", gsapRunAll);
+// Named wrappers so clearScript can remove exactly what was added.
+function onAllRun(ev) {
+  // Defer so the originating click finishes and the UI can paint.
+  requestAnimationFrame(() => setTimeout(() => gsapRunAll(ev), 0));
+}
 
-window.parent.addEventListener("gsap:all:kill", gsapKillAll);
+function onAllKill(ev) {
+  requestAnimationFrame(() => setTimeout(() => gsapKillAll(ev), 0));
+}
+
+window.parent.addEventListener("gsap:all:run", onAllRun);
+
+window.parent.addEventListener("gsap:all:kill", onAllKill);
 
 function clearScript(ev) {
   window.parent.removeEventListener("gsap:run", gsapRun);
 
-  window.parent.removeEventListener("gsap:all:run", gsapRunAll);
+  window.parent.removeEventListener("gsap:all:run", onAllRun);
 
-  window.parent.removeEventListener("gsap:all:kill", gsapKillAll);
+  window.parent.removeEventListener("gsap:all:kill", onAllKill);
 
   gsap = null;
   gsapTween = null;

@@ -17,16 +17,22 @@ import {
 } from "@/helpers/bridge";
 import { random, uniqueID } from "@/helpers/cocktail";
 import {
+  detectDir,
   doInWordpress,
   getProjectData,
   isWordpress,
 } from "@/helpers/functions";
 import { opfs } from "@/helpers/initOpfs";
+import {
+  registerCodeEditor,
+  unregisterCodeEditor,
+} from "@/desktop/mcpCodeEditorRegistry";
 import { useCmdsContext } from "@/hooks/useCmdsContext";
 import { useWpTokens } from "@/queries/wp.queries";
 import { Loader } from "@/components/Loader";
 import { Editor } from "@monaco-editor/react";
 import React, { useEffect, useRef, useState } from "react";
+import { isArray } from "lodash";
 
 // ✅ GLOBAL VARIABLES (Outside component to survive unmounts/remounts)
 if (typeof window !== "undefined") {
@@ -40,6 +46,8 @@ const getMonacoOverflowContainer = () => {
 
   const node = document.createElement("div");
   node.classList.add("monaco-editor");
+  // node.classList.add("inf-monaco-overflow-container");
+
   node.style.position = "fixed";
   node.style.top = "0";
   node.style.left = "0";
@@ -48,6 +56,71 @@ const getMonacoOverflowContainer = () => {
   document.body.appendChild(node);
   window.__monacoOverflowContainer = node;
   return node;
+};
+
+// ─────────────────────────────────────────────────────────────
+// 🌐 RTL SUPPORT
+// Monaco has no native RTL option, so we flip the direction of the
+// rendered lines with CSS, keyed off a data attribute that we set on
+// the editor's root DOM node from detectDir(editor.getValue()).
+// ─────────────────────────────────────────────────────────────
+const DIR_ATTR = "data-inf-dir";
+const RTL_STYLE_ID = "inf-monaco-rtl-styles";
+const RTL_PAD_GAP_PX = 14; // breathing room between the text and the right edge
+const RTL_CSS = `
+.monaco-editor[${DIR_ATTR}="rtl"] .view-lines .view-line {
+  direction: rtl !important;
+  text-align: right !important;
+  box-sizing: border-box !important;
+  padding-right: var(--inf-rtl-pad, 24px) !important;
+}
+`;
+
+// Code languages never switch to RTL: Arabic text inside HTML / JS / CSS
+// strings, comments or markup must not flip the whole editor. Only "prose"
+// models (plaintext, markdown, ...) follow detectDir. Pass the `allowRtl`
+// prop to override: true = always detect, false = never flip.
+const RTL_BLOCKED_LANGUAGES = new Set([
+  "html",
+  "javascript",
+  "typescript",
+  "css",
+  "scss",
+  "less",
+  "json",
+  "jsonc",
+  "xml",
+  "php",
+  "handlebars",
+]);
+
+// detectDir may return "rtl" / "ltr" (any casing). Anything else = ltr.
+const normalizeDir = (value) =>
+  String(value ?? "").toLowerCase() === "rtl" ? "rtl" : "ltr";
+
+// The editor is created with useShadowDOM: true, so page-level CSS can't
+// reach the lines. Inject the stylesheet into whichever root the editor
+// actually lives in (ShadowRoot if there is one, document.head otherwise).
+const ensureRtlStyles = (editor) => {
+  const node = editor?.getDomNode?.();
+  if (!node) return;
+
+  const root = node.getRootNode?.();
+  const host =
+    typeof ShadowRoot !== "undefined" && root instanceof ShadowRoot
+      ? root
+      : document.head;
+
+  // Create the <style> once, but ALWAYS keep its content up to date: an older
+  // copy of this stylesheet can survive hot reloads in <head> / the shadow root
+  // and would otherwise silently win (e.g. missing the padding rule).
+  let style = host.querySelector(`#${RTL_STYLE_ID}`);
+  if (!style) {
+    style = document.createElement("style");
+    style.id = RTL_STYLE_ID;
+    host.appendChild(style);
+  }
+  if (style.textContent !== RTL_CSS) style.textContent = RTL_CSS;
 };
 
 export const CodeEditor = ({
@@ -59,13 +132,154 @@ export const CodeEditor = ({
   allowRestAPIModelsContext = false,
   showEditorState,
   allowExtraLibs = true,
+  allowRtl, // undefined = auto (code languages stay LTR) | true | false
+  mcpEditorId,
+  mcpEditorLabel,
+  mcpEditorSave,
 }) => {
   const monacoRef = useRef();
   const editorRef = useRef();
+  const mcpEditorIdRef = useRef(null);
+  const dirTimerRef = useRef(null);
+  const lastDirRef = useRef(null);
+  const caretObserverRef = useRef(null);
   const [cmdsContext, setCmdsContext] = useCmdsContext();
   const [fileName, setFileName] = useState(uniqueID() + random(1000000));
 
   const { data: tokensRes } = useWpTokens();
+
+  // 🌐 Right-side padding for RTL lines = vertical scrollbar width + a gap,
+  // so Arabic text never touches / sits under the scrollbar.
+  const getRtlPad = () =>
+    (props?.options?.scrollbar?.verticalScrollbarSize ?? 10) +
+    RTL_PAD_GAP_PX;
+
+  // 🌐 Monaco always draws the caret of an EMPTY line at x = 0 (there is no
+  // text to measure), which is the LEFT edge. In RTL mode we move it to the
+  // right edge (minus the padding). Non-empty lines are measured by Monaco
+  // itself and are already correct.
+  const syncEmptyLineCarets = (editor, forceReset = false) => {
+    const model = editor?.getModel?.();
+    const layer = editor?.getDomNode?.()?.querySelector(".cursors-layer");
+    if (!model || !layer) return;
+
+    const isRtl = lastDirRef.current === "rtl";
+    if (!isRtl && !forceReset) return;
+
+    const selections = editor.getSelections() || [];
+    const carets = layer.querySelectorAll(".cursor");
+    const layout = editor.getLayoutInfo();
+    const lineWidth = Math.max(layout.contentWidth, editor.getScrollWidth());
+
+    carets.forEach((el, i) => {
+      const sel = selections[i];
+      if (!sel || model.getLineLength(sel.positionLineNumber) !== 0) return;
+
+      const left = isRtl
+        ? Math.max(0, lineWidth - getRtlPad() - (el.offsetWidth || 2))
+        : 0;
+      const value = `${left}px`;
+      if (el.style.left !== value) el.style.left = value;
+    });
+  };
+
+  // 🌐 Monaco rewrites the caret position on its own render cycle, so watch
+  // the cursors layer and re-apply our fix right after it (before paint).
+  const attachCaretObserver = (editor) => {
+    const layer = editor.getDomNode()?.querySelector(".cursors-layer");
+    if (!layer) return;
+
+    caretObserverRef.current?.disconnect();
+    const observer = new MutationObserver(() => syncEmptyLineCarets(editor));
+    observer.observe(layer, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["style"],
+    });
+    caretObserverRef.current = observer;
+  };
+
+  // 🌐 Final direction for this editor: language rules first, then detectDir
+  const resolveDir = (editor) => {
+    if (allowRtl === false) return "ltr";
+
+    const language = editor.getModel()?.getLanguageId?.();
+    if (allowRtl !== true && RTL_BLOCKED_LANGUAGES.has(language)) return "ltr";
+
+    return normalizeDir(detectDir(editor.getValue()));
+  };
+
+  // 🌐 Detect direction from the editor content and apply it
+  const applyDirection = (editor) => {
+    if (!editor || !editor.getModel?.()) return;
+
+    const dir = resolveDir(editor);
+    if (lastDirRef.current === dir) return; // nothing changed
+    lastDirRef.current = dir;
+
+    ensureRtlStyles(editor);
+    const node = editor.getDomNode();
+    node?.setAttribute(DIR_ATTR, dir);
+    node?.style.setProperty("--inf-rtl-pad", `${getRtlPad()}px`);
+
+    // With monospace optimizations ON, Monaco computes the caret/selection
+    // x-position as column * charWidth, which is wrong for RTL text.
+    // Turning them OFF makes Monaco measure the real DOM positions instead.
+    editor.updateOptions({ disableMonospaceOptimizations: dir === "rtl" });
+
+    requestAnimationFrame(() => {
+      editor.layout();
+      editor.render(true);
+      syncEmptyLineCarets(editor, true);
+    });
+  };
+
+  // 🌐 Debounced version for typing (detectDir runs over the whole value)
+  const scheduleDirectionUpdate = (editor) => {
+    clearTimeout(dirTimerRef.current);
+    dirTimerRef.current = setTimeout(() => applyDirection(editor), 150);
+  };
+
+  useEffect(() => {
+    return () => {
+      clearTimeout(dirTimerRef.current);
+      caretObserverRef.current?.disconnect();
+      if (mcpEditorIdRef.current) {
+        unregisterCodeEditor(mcpEditorIdRef.current);
+        mcpEditorIdRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      const editor = editorRef.current;
+
+      if (!editor) return;
+
+      requestAnimationFrame(() => {
+        editor.layout();
+
+        const fullscreenElement = document.fullscreenElement;
+        const editorNode = editor.getDomNode();
+
+        if (
+          fullscreenElement &&
+          editorNode &&
+          fullscreenElement.contains(editorNode)
+        ) {
+          editor.focus();
+        }
+      });
+    };
+
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+
+    return () => {
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+    };
+  }, []);
 
   // ❌ DELETED: const wpTokensRef = useRef([]);
 
@@ -330,6 +544,12 @@ export const CodeEditor = ({
         // lib: ["es2020", "dom"],
       });
 
+      // monaco.languages.typescript.javascriptDefaults.setDiagnosticsOptions({
+      //   noSemanticValidation: false,
+      //   noSyntaxValidation: false,
+      //   noSuggestionDiagnostics: false,
+      // });
+
       const globalJs = await (
         await opfs.getFile(
           defineRoot(isWordpress() ? "global.js" : `global/global.js`),
@@ -351,32 +571,39 @@ export const CodeEditor = ({
         )
       ).join("\n");
 
-      const themesNames = `type ThemesNames = ${projectData.themes.config.map((theme) => `"${theme.name}"`).join("|")}`;
-      const themesModes = `type ThemesModes = ${projectData.themes.config
-        .map((theme) => Object.keys(theme.modes).map((mode) => `"${mode}"`))
-        .flat()
-        .join("|")}`;
+      if (isArray(projectData?.themes?.config)) {
+        const themesNames = `type ThemesNames = ${projectData.themes.config.map((theme) => `"${theme.name}"`).join("|")}`;
+        const themesModes = `type ThemesModes = ${projectData.themes.config
+          .map((theme) => Object.keys(theme.modes).map((mode) => `"${mode}"`))
+          .flat()
+          .join("|")}`;
         const themesTypes = `\n${themesNames};\n${themesModes};\n`;
 
-        console.log('themes types : ' , themesTypes , devLibs);
-        
+        console.log("themes types : ", themesTypes, devLibs);
+
         monaco.languages.typescript.javascriptDefaults.addExtraLib(
-         themesTypes,
+          themesTypes,
           "ts:filename/infinitely-themes.d.ts",
         );
+      }
 
       const restModelsContext = restAPIModels
         .map((model) => `var ${model.varName} = ${model.response}`)
         .join("\n");
+
+      console.log("restModelsContext :", restModelsContext);
+      console.log("cmdsContext :", cmdsContext);
 
       const finalLibs = [
         devLibs,
         globalJs,
         localJs,
         extraLibs,
-        allowCmdsContext && restModelsContext,
+        allowRestAPIModelsContext && restModelsContext,
         allowCmdsContext && cmdsContext,
       ].filter(Boolean);
+
+      console.log("finalLibs : ", finalLibs.join("\n\n"));
 
       allowExtraLibs &&
         monaco.languages.typescript.javascriptDefaults.addExtraLib(
@@ -516,9 +743,6 @@ export const CodeEditor = ({
         }
       }, 5);
 
-      
-
-
       monaco.languages.typescript.javascriptDefaults.addExtraLib(
         libSource,
         "global.d.ts",
@@ -599,7 +823,7 @@ export const CodeEditor = ({
 
   return (
     <section
-      className="h-full rounded-md overflow-hidden"
+      className="h-full rounded-md "
       inf-tokens-container="true"
     >
       <Editor
@@ -610,10 +834,30 @@ export const CodeEditor = ({
         width={"100%"}
         saveViewState
         loading={<Loader />}
+        
         {...props}
         onMount={async (editor, monaco) => {
           monacoRef.current = monaco;
           editorRef.current = editor;
+          mcpEditorIdRef.current = registerCodeEditor({
+            id:
+              mcpEditorId ||
+              props?.mcpEditorId ||
+              props?.["data-mcp-editor"] ||
+              "",
+            label:
+              mcpEditorLabel ||
+              props?.["aria-label"] ||
+              props?.language ||
+              "Code editor",
+            language: props?.language || "plaintext",
+            getValue: () => editor.getValue(),
+            setValue: (value) => editor.setValue(String(value ?? "")),
+            save:
+              mcpEditorSave || props?.mcpEditorSave
+                ? (value) => (mcpEditorSave || props.mcpEditorSave)(value, editor)
+                : undefined,
+          });
           editor.focus();
 
           editor.onKeyDown((e) => {
@@ -627,6 +871,16 @@ export const CodeEditor = ({
           });
 
           editor.onDidBlurEditorWidget((e) => {});
+
+          // 🌐 RTL: detect on mount, then re-detect on content / model change
+          attachCaretObserver(editor);
+          applyDirection(editor);
+          editor.onDidChangeModelContent(() => scheduleDirectionUpdate(editor));
+          editor.onDidChangeModel(() => applyDirection(editor));
+          editor.onDidChangeModelLanguage(() => applyDirection(editor));
+          editor.onDidChangeCursorPosition(() =>
+            requestAnimationFrame(() => syncEmptyLineCarets(editor)),
+          );
 
           props?.onMount?.(editor);
           infinitelyCallback(async () => await loadLibs(editor, monaco));

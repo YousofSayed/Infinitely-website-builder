@@ -1,21 +1,96 @@
-const { app, BrowserWindow, session, Menu, ipcMain } = require("electron");
+const { app, BrowserWindow, Menu , session ,  } = require("electron");
 const path = require("path");
 const fs = require("fs"); // Added for OPFS check
 
+
 require("./desktop/main-process.cjs");
 
-const {
+const { installSecurityHandlers } = require("./desktop/security.cjs");
+const { secureHandle } = require("./desktop/utils/ipc-security.cjs");
+const { 
   setupUpdater,
   checkForUpdates,
   downloadUpdate,
   installUpdate,
 } = require("./desktop/utils/updater.cjs");
+const {handleDevKeys } = require("./desktop/helpers/handleDevKeys.cjs");
+const mcpServer = require("./desktop/utils/mcp.cjs");
 
 // ============================================================
-// 0. SINGLE INSTANCE LOCK (FIXES CACHE LOCKS)
-// Prevents "Access Denied" errors by ensuring no zombie 
-// Electron processes are holding a lock on the userData folder.
+// DEV: keep Vite's HMR alive (no hard renderer reload)
 // ============================================================
+// `electronmon` (the dev watcher) hard-reloads every window with
+// `webContents.reloadIgnoringCache()` whenever a watched file changes.
+// In dev the renderer IS the Vite dev server, so that reload throws the
+// running app away and kills HMR: saving a component in `src/` reloaded
+// the whole Electron window instead of hot-updating the changed module.
+//
+// The renderer tree is excluded from electronmon's watch list (see
+// `electronmon.patterns` in package.json). This guard also covers a
+// watcher that still runs with the old patterns, because electronmon
+// reads its configuration only once, at startup.
+//
+// Electron 44 does not export the WebContents class, so there is no
+// prototype to patch - the method has to be shadowed per instance.
+if (process.env.ELECTRONMON_LOGLEVEL !== undefined) {
+  const blockRendererReload = (wc) => {
+    if (!wc || typeof wc.reloadIgnoringCache !== "function" || wc.__viteHmrGuard) return;
+    wc.__viteHmrGuard = true;
+    wc.reloadIgnoringCache = () => {
+      console.log(
+        "[dev] blocked an electronmon renderer reload - Vite HMR updates the changed module",
+      );
+    };
+  };
+
+  // Every window created after startup (splash, main, MCP test windows).
+  app.on("browser-window-created", (_event, win) => {
+    blockRendererReload(win?.webContents);
+  });
+
+  // Windows that already exist by the time this module runs.
+  for (const win of BrowserWindow.getAllWindows()) blockRendererReload(win.webContents);
+}
+ 
+// ============================================================
+// OPFS EXTENSION (Cleaned up to avoid ugly errors)
+// ============================================================
+async function installOPFS_Ext() {
+  if (app.isPackaged) return;
+
+  try {
+    const extPath = path.join(
+      process.env.LOCALAPPDATA || "",
+      "Microsoft",
+      "Edge",
+      "User Data",
+      "Default",
+      "Extensions",
+      "odbpcdmkgeikdcmcdlfmdkbjiaeknnbd",
+      "0.2.0_0",
+    );
+
+    if (!fs.existsSync(extPath)) {
+      console.warn("[OPFS] Extension not found:", extPath);
+      return;
+    }
+
+    // IMPORTANT: Use the same session as your main BrowserWindow.
+    const infinitelySession = session.fromPartition("persist:infinitely");
+
+    const ext = await infinitelySession.extensions.loadExtension(
+      extPath,
+      {
+        allowFileAccess: true,
+      }
+    );
+
+    console.log("[OPFS] Loaded successfully:", ext.name);
+  } catch (err) {
+    console.error("[OPFS] Failed to load:", err);
+  }
+}
+
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
@@ -27,358 +102,164 @@ if (!gotTheLock) {
     }
   });
 
-  // ============================================================
-  // 1. CRITICAL FIX: CHROMIUM SANDBOX OVERRIDE
-  // ============================================================
-  app.commandLine.appendSwitch("no-sandbox");
   app.commandLine.appendSwitch("enable-gpu-rasterization");
   app.commandLine.appendSwitch("enable-zero-copy");
 
-  // ============================================================
-  // UPDATER IPC
-  // ============================================================
-  ipcMain.handle("update:check", checkForUpdates);
-  ipcMain.handle("update:download", downloadUpdate);
-  ipcMain.handle("update:install", installUpdate);
-
-  let mainWindow = null;
-  let splashWindow = null;
-
-  // ============================================================
-  // OPFS EXTENSION (Cleaned up to avoid ugly errors)
-  // ============================================================
-  async function installOPFS_Ext() {
-    if (app.isPackaged) return;
-
-    try {
-      const extPath = path.join(
-        process.env.LOCALAPPDATA || "",
-        "Microsoft",
-        "Edge",
-        "User Data",
-        "Default",
-        "Extensions",
-        "odbpcdmkgeikdcmcdlfmdkbjiaeknnbd",
-        "0.2.0_0",
-
-      );
-
-      // FIX: Check if it exists before trying to load it
-      if (!fs.existsSync(extPath)) {
-        return; // Silently ignore if the dev doesn't have this specific Edge extension installed
-      }
-
-      const ext = await session.defaultSession.extensions.loadExtension(extPath, {
-        allowFileAccess: true,
-      });
-      console.log("Loaded OPFS extension:", ext.name);
-    } catch (err) {
-      console.error("Failed to load OPFS extension:", err.message);
-    }
-  }
-
-  // ============================================================
-  // WINDOW
-  // ============================================================
-  async function createWindow() {
-    // ---------------------------------------------------------
-    // A. CREATE SPLASH WINDOW (file:// origin)
-    // ---------------------------------------------------------
-    splashWindow = new BrowserWindow({
-      width: 1400, 
-      height: 900,
-      // frame: false,
-      titleBarStyle:'default',
-      transparent: true,
-      resizable: false,
-      // alwaysOnTop: true,
-      show: false,
-      icon: path.join(__dirname, "public", "favicon.ico"),
-      webPreferences: {
-        nodeIntegration: false,
-        contextIsolation: true,
-      },
-    });
-
-    await splashWindow.loadFile(path.join(__dirname, "desktop", "splash.html"));
-    splashWindow.show();
-
-    // ---------------------------------------------------------
-    // B. CREATE MAIN WINDOW (hidden, https:// origin)
-    // ---------------------------------------------------------
-    const win = new BrowserWindow({
-      width: 1400,
-      height: 900,
-      show: false, 
-      backgroundColor: "#020617",
-      icon: path.join(__dirname, "public", "favicon.ico"),
-      titleBarStyle: "hidden",
-      webPreferences: {
-        preload: path.join(__dirname, "desktop", "preload.cjs"),
-        contextIsolation: true,
-        nodeIntegration: false,
-        focusOnNavigation: false,
-        // RESTORED: Keep your persistent partition for PWA storage
-        partition: "persist:infinitely", 
-      },
-    });
-
-    mainWindow = win;
-
-    win.webContents.on("before-input-event", (event, input) => {
-      if (input.type === "keyDown" && input.control && input.key.toLowerCase() === "r") {
-        win.reload();
-        event.preventDefault();
-        return;
-      }
-      if (input.type === "keyDown" && input.key === "F12") {
-        win.webContents.toggleDevTools();
-        event.preventDefault();
-        return;
-      }
-      if (input.type === "keyDown" && input.control && input.shift && input.key.toLowerCase() === "i") {
-        win.webContents.toggleDevTools();
-        event.preventDefault();
-      }
-    });
-
-    // ---------------------------------------------------------
-    // C. LOAD HTTPS URL DIRECTLY IN MAIN WINDOW
-    // ---------------------------------------------------------
-    const targetURL = app.isPackaged
-      ? "https://infinitely.pages.dev/add-blocks"
-      : "https://localhost:5173/add-blocks";
-
-    try {
-      await win.loadURL(targetURL);
-    } catch (err) {
-      console.error("Failed to load URL:", err);
-    }
-
-    // ---------------------------------------------------------
-    // D. SWAP WINDOWS
-    // ---------------------------------------------------------
-    win.once("ready-to-show", () => {
-      if (splashWindow && !splashWindow.isDestroyed()) {
-        splashWindow.close();
-        splashWindow = null;
-      }
-      win.show();
-    });
-
-    setTimeout(() => {
-      if (splashWindow && !splashWindow.isDestroyed()) {
-        splashWindow.close();
-        splashWindow = null;
-      }
-      if (win && !win.isVisible()) {
-        win.show();
-      }
-    }, 5000);
-
-    return win;
-  }
-
-  // ============================================================
-  // APP READY
-  // ============================================================
-  app.whenReady().then(async () => {
-    Menu.setApplicationMenu(null);
-    await installOPFS_Ext();
-
-    const win = await createWindow();
-    setupUpdater(win);
-
-    app.on("activate", async () => {
-      if (BrowserWindow.getAllWindows().length === 0) {
-        const newWindow = await createWindow();
-        setupUpdater(newWindow);
-      }
-    });
-  });
-
-  // ============================================================
-  // WINDOWS CLOSED
-  // ============================================================
-  app.on("window-all-closed", () => {
-    if (process.platform !== "darwin") {
-      app.quit();
-    }
-  });
+  secureHandle("update:check", checkForUpdates);
+  secureHandle("update:download", downloadUpdate);
+  secureHandle("update:install", installUpdate);
 }
 
-// const { app, BrowserWindow, session, Menu, ipcMain } = require("electron");
+let mainWindow = null;
+let splashWindow = null;
 
-// const path = require("path");
+async function createWindow() {
+  const gpuMode = process.env.INFINITELY_GPU_MODE || "auto";
+  if (gpuMode === "integrated") {
+    app.commandLine.appendSwitch("force_low_power_gpu");
+  } else if (gpuMode === "dedicated") {
+    app.commandLine.appendSwitch("force_high_performance_gpu");
+  }
 
-// require("./desktop/main-process.cjs");
+  splashWindow = new BrowserWindow({
+    width: 1400,
+    height: 900,
+    titleBarStyle: "default",
+    transparent: true,
+    resizable: false,
+    show: false,
+    icon: path.join(__dirname, "public", "favicon.ico"),
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+    },
+  });
 
-// const {
-//   setupUpdater,
-//   checkForUpdates,
-//   downloadUpdate,
-//   installUpdate,
-// } = require("./desktop/utils/updater.cjs");
+  await splashWindow.loadFile(path.join(__dirname, "desktop", "splash.html"));
+  splashWindow.show();
 
-// // ============================================================
-// // UPDATER IPC
-// // ============================================================
+  const win = new BrowserWindow({
+    width: 1400,
+    height: 900,
+    show: false,
+    backgroundColor: "#020617",
+    icon: path.join(__dirname, "public", "favicon.ico"),
+    titleBarStyle: "hidden",
+    webPreferences: {
+      preload: path.join(__dirname, "desktop", "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      nodeIntegrationInSubFrames: false,
+      webviewTag: false,
+      focusOnNavigation: false,
+      partition: "persist:infinitely",
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+    },
+  });
 
-// ipcMain.handle("update:check", checkForUpdates);
-// ipcMain.handle("update:download", downloadUpdate);
-// ipcMain.handle("update:install", installUpdate);
+  mainWindow = win;
 
-// // ============================================================
-// // GPU
-// // ============================================================
+  
 
-// app.commandLine.appendSwitch("enable-gpu-rasterization");
-// app.commandLine.appendSwitch("enable-zero-copy");
+  handleDevKeys(win);
 
-// let mainWindow = null;
+  // win.webContents.on("before-input-event", (event, input) => {
+  //   if (
+  //     input.type === "keyDown" &&
+  //     input.control &&
+  //     input.key.toLowerCase() === "r"
+  //   ) {
+  //     win.reload();
+  //     event.preventDefault();
+  //     return;
+  //   }
 
-// // ============================================================
-// // OPFS EXTENSION
-// // ============================================================
+  //   if (app.isPackaged) {
+  //     if (
+  //       input.key === "F12" ||
+  //       (input.control && input.shift && input.key.toLowerCase() === "i")
+  //     ) {
+  //       event.preventDefault();
+  //       return;
+  //     }
+  //   } else {
+  //     if (input.type === "keyDown" && input.key === "F12") {
+  //       win.webContents.toggleDevTools();
+  //       event.preventDefault();
+  //       return;
+  //     }
+  //     if (
+  //       input.type === "keyDown" &&
+  //       input.control &&
+  //       input.shift &&
+  //       input.key.toLowerCase() === "i"
+  //     ) {
+  //       win.webContents.toggleDevTools();
+  //       event.preventDefault();
+  //     }
+  //   }
+  // });
 
-// async function installOPFS_Ext() {
-//   if (app.isPackaged) return;
+  // Navigation lock and window.open handling now live in desktop/security.cjs
+  // (exact-origin checks, https-only external links, no child windows).
 
-//   try {
-//     const extPath = path.join(
-//       process.env.LOCALAPPDATA,
-//       "Microsoft",
-//       "Edge",
-//       "User Data",
-//       "Default",
-//       "Extensions",
-//       "odbpcdmkgeikdcmcdlfmdkbjiaeknnbd",
-//       "0.2.0_0",
-//     );
+  const targetURL = app.isPackaged
+    ? "https://infinitely.pages.dev/add-blocks"
+    : "https://localhost:5173/add-blocks";
 
-//     const ext = await session.defaultSession.extensions.loadExtension(extPath, {
-//       allowFileAccess: true,
-//     });
+  try {
+    await win.loadURL(targetURL);
+  } catch (err) {
+    console.error("Failed to load URL:", err);
+  }
 
-//     console.log("Loaded:", ext.name);
-//   } catch (err) {
-//     console.error("Failed to load OPFS extension:", err);
-//   }
-// }
+  win.once("ready-to-show", () => {
+    if (splashWindow && !splashWindow.isDestroyed()) {
+      splashWindow.close();
+      splashWindow = null;
+    }
+    win.show();
+  });
 
-// // ============================================================
-// // WINDOW
-// // ============================================================
+  setTimeout(() => {
+    if (splashWindow && !splashWindow.isDestroyed()) {
+      splashWindow.close();
+      splashWindow = null;
+    }
+    if (win && !win.isVisible()) {
+      win.show();
+    }
+  }, 5000);
 
-// async function createWindow() {
-//   const win = new BrowserWindow({
-//     width: 1400,
-//     height: 900,
-//     show: true,
-//     backgroundColor: "#020617",
-//     icon: path.join(__dirname, "public", "favicon.ico"),
+  return win;
+}
 
-//     titleBarStyle: "hidden",
+app.whenReady().then(async () => {
+  Menu.setApplicationMenu(null);
 
-//     webPreferences: {
-//       preload: path.join(__dirname, "desktop", "preload.cjs"),
-//       contextIsolation: true,
-//       nodeIntegration: false,
-//       sandbox: false,
-//       focusOnNavigation: false,
-//       partition: "persist:infinitely",
-//     },
-//   });
+  installSecurityHandlers();
+  await installOPFS_Ext();
+  const win = await createWindow();
+  setupUpdater(win);
 
-//   mainWindow = win;
+  app.on("activate", async () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      const newWindow = await createWindow();
+      setupUpdater(newWindow);
+    }
+  });
+});
 
-//   // win.on("focus", () => {
-//   //   if (!win.isDestroyed()) {
-//   //     win.webContents.focus();
-//   //   }
-//   // });
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") {
+    mcpServer.shutdown().finally(() => app.quit());
+  }
+});
 
-//   // Development shortcuts
-//   // if (!app.isPackaged) {
-//     win.webContents.on("before-input-event", (event, input) => {
-//       if (
-//         input.type === "keyDown" &&
-//         input.control &&
-//         input.key.toLowerCase() === "r"
-//       ) {
-//         win.reload();
-//         event.preventDefault();
-//         return;
-//       }
-
-//       if (input.type === "keyDown" && input.key === "F12") {
-//         win.webContents.toggleDevTools();
-//         event.preventDefault();
-//         return;
-//       }
-
-//       if (
-//         input.type === "keyDown" &&
-//         input.control &&
-//         input.shift &&
-//         input.key.toLowerCase() === "i"
-//       ) {
-//         win.webContents.toggleDevTools();
-//         event.preventDefault();
-//       }
-//     });
-//   // }
-
-//   // Splash
-//   await win.loadFile(path.join(__dirname, "desktop", "splash.html"));
-
-//   await new Promise((resolve) => setTimeout(resolve, 1000));
-
-//   // App
-//   await win.loadURL(
-//     app.isPackaged
-//       ? "https://infinitely.pages.dev/add-blocks"
-//       : "https://localhost:5173/add-blocks",
-//   );
-
-//   // win.show();
-//   // win.focus();
-
-//   return win;
-// }
-// // ============================================================
-// // APP READY
-// // ============================================================
-
-// app.whenReady().then(async () => {
-//   Menu.setApplicationMenu(null);
-
-//   await installOPFS_Ext();
-
-//   const win = await createWindow();
-
-//   // Setup updater AFTER BrowserWindow exists
-//   setupUpdater(win);
-
-//   // ----------------------------------------------------------
-//   // macOS
-//   // ----------------------------------------------------------
-
-//   app.on("activate", async () => {
-//     if (BrowserWindow.getAllWindows().length === 0) {
-//       const newWindow = await createWindow();
-
-//       setupUpdater(newWindow);
-//     }
-//   });
-// });
-
-// // ============================================================
-// // WINDOWS CLOSED
-// // ============================================================
-
-// app.on("window-all-closed", () => {
-//   if (process.platform !== "darwin") {
-//     app.quit();
-//   }
-// });
+app.on("before-quit", (event) => {
+  if (!mcpServer.isRunning()) return;
+  event.preventDefault();
+  mcpServer.shutdown().finally(() => app.quit());
+});

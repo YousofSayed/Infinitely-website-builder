@@ -44,8 +44,10 @@ export const SwitchButton = ({
   return (
     <button
       {...props}
+      role="switch"
+      aria-checked={active}
       type="button"
-      className={`relative overflow-hidden w-[40px] flex p-[2px] shrink-0 items-center h-[20px] rounded-full transition-all ${
+      className={`relative overflow-hidden w-[40px] flex p-[2px] cursor-pointer shrink-0 items-center h-[20px] rounded-full transition-all ${
         active ? "bg-brand-primary" : "bg-white"
       } ${props.className ? props.className : ""}`}
       

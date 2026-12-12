@@ -17,36 +17,53 @@ import {
 import { isChrome } from "@/helpers/bridge.js";
 import { html } from "@/helpers/cocktail.js";
 import {
-  getComponentRules,
+  installLeaveSafeDestroy,
+  setActiveEditorProjectId,
+} from "@/helpers/editorLeave";
+import {
   getCurrentStorageType,
   getInfinitelySymbolInfo,
+  getProjectId,
   getProjectSettings,
   isNormal,
   isWordpress,
 } from "@/helpers/functions";
-import { getCachedComponentRules } from "@/helpers/rulesCache";
+import { getCachedComponentRules, writeCmpRules } from "@/helpers/rulesCache";
 // import { useConsoleLogs } from "@/hooks/useConsoleFeeds";
 import { useSettingsHandler } from "@/hooks/useSettingsHandler";
+import {
+  clearGrapesEditorForMcp,
+  registerGrapesEditorForMcp,
+} from "@/desktop/mcpEditorRegistry";
 import { addDevices } from "@/plugins/addDevices";
 import { addNewBuiltinCommands } from "@/plugins/addNewBuiltinCommands.jsx";
 import { addNewTools } from "@/plugins/addNewTools.jsx";
 import { customCmps } from "@/plugins/customCmps.jsx";
 import { customInfinitelySymbols } from "@/plugins/customInfinitelySymbols";
 import { customModal } from "@/plugins/cutomModal";
+import { canvasDirDetection } from "@/plugins/dirDetection";
 import { editorKeymaps } from "@/plugins/editorKeymaps.jsx";
 import { globalTraits } from "@/plugins/globalTraits.jsx";
 import { IDB } from "@/plugins/IDB";
+import { infBulkGuard } from "@/plugins/infBulkGuard";
 import { infProps } from "@/plugins/infProps.jsx";
 import { initTraitsOnRender } from "@/plugins/initTraitsOnRender.jsx";
 import { motionsAndInteractionsCloneHandler } from "@/plugins/motionsAndInteractionsCloneHandler.jsx";
+import { improveEditorScroll } from "@/plugins/performance/improveEditorScroll";
+import { installInfCanvasLagFix } from "@/plugins/performance/infCanvasLagFix";
+import { installInfinitelyCanvasPerformance } from "@/plugins/performance/infCanvasPerformance";
+import { installInfPerfBenchmark } from "@/plugins/performance/infPerfBenchmark";
+import rtlSorterPlugin from "@/plugins/rtlSorterPlugin";
 import { updateEditorStyleAfterTemplateOrBlockAdded } from "@/plugins/updateEditorStyleAfterTemplateOrBlockAdded.jsx";
 import { updateProjectThumbnail } from "@/plugins/updateProjectThumbnail.jsx";
 import { wp_remote_storage } from "@/plugins/wp_remote_storage.jsx";
 import GjsEditor from "@grapesjs/react";
 import grapesjs from "grapesjs";
-import React, { startTransition, useCallback, useRef } from "react";
+import React, { startTransition, useCallback, useEffect, useRef } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useRecoilState, useSetRecoilState } from "recoil";
+import { infOutlineOptimizer } from "@/plugins/performance/infOutlineOptimizer";
+import { infCanvasScrollPerf } from "@/plugins/performance/infCanvasScrollPerf";
 
 export const GJEditor = ({ children }) => {
   const setSelectedEl = useSetRecoilState(currentElState);
@@ -57,19 +74,35 @@ export const GJEditor = ({ children }) => {
   const location = useLocation();
   const locationRef = useRef(location);
   locationRef.current = location;
+  const mcpEditorRef = useRef(null);
+
+  useEffect(
+    () => () => {
+      clearGrapesEditorForMcp(mcpEditorRef.current);
+    },
+    [],
+  );
 
   const [reloader, setReloader] = useRecoilState(reloaderState);
   const [cmpRules, setCmpRules] = useRecoilState(cmpRulesState);
   const [mediaCond, setMediaCond] = useRecoilState(mediaConditionState);
 
   const plugins = useRef([
+    // installInfinitelyCanvasPerformance,
+    // installInfPerfBenchmark,
+    // installInfCanvasLagFix,
+    // canvasDirDetection,
+    infOutlineOptimizer,
+    infCanvasScrollPerf,
+    rtlSorterPlugin,
+    improveEditorScroll,
+    motionsAndInteractionsCloneHandler,
     infProps,
     customCmps,
     addDevices,
     customModal,
     addNewTools,
     addNewBuiltinCommands,
-    motionsAndInteractionsCloneHandler,
     updateProjectThumbnail,
     customInfinitelySymbols,
     globalTraits,
@@ -93,7 +126,11 @@ export const GJEditor = ({ children }) => {
         const prevId = prev?.currentEl?.id ?? "";
         const nextId = id || "";
 
-        if (prevId === nextId) {
+        // Same element selected again: keep the previous atom object so the
+        // write is a no-op for Recoil and none of the many currentElState
+        // subscribers (StyleAside, every Property, Choices, SelectClass...)
+        // re-render. Re-selection happens on undo/redo and toolbar actions.
+        if (prevId === nextId && prev?.currentElId === nextId) {
           return prev;
         }
 
@@ -113,6 +150,41 @@ export const GJEditor = ({ children }) => {
    */
   const onEditor = (ev) => {
     const editor = ev;
+    mcpEditorRef.current = editor || null;
+
+    // The editor belongs to this project from now on. A deferred save (fired
+    // after the user left the editor) compares this id to detect that
+    // another project took over - it must never write into that one.
+    editor.infProjectId = getProjectId();
+    setActiveEditorProjectId(editor.infProjectId);
+
+    // GrapesJS `destroy()` detaches every component view: it is O(page) and
+    // must not run inside the navigation commit, or the workspace would only
+    // appear seconds later. The patched destroy waits for the paint.
+    installLeaveSafeDestroy(editor);
+
+    // @grapesjs/react does not publish the live editor. MCP page writes must
+    // see the exact canvas instance that is mounted on screen.
+    registerGrapesEditorForMcp(editor, grapesjs);
+
+    // Scroll-lag fix for heavy canvas pages (editor-only, never exported):
+    // - skips editor.Canvas.refreshSpots() while the canvas is scrolling
+    //   (GrapesJS core:select-component repositions all spots on every
+    //   frame:scroll event otherwise),
+    // - suppresses hover/mousemove processing during scroll,
+    // - throttles gsap.ticker to 30fps while scrolling/dragging,
+    // - hides editor tools (highlighter/badge/toolbar/spots) during scroll.
+    // patchCanvasMutationObservers stays OFF: its attributeFilter rewrite
+    // strips "class" from root observers, which would silently disable the
+    // Tailwind v4 browser runtime's class-change rebuilds in the canvas.
+    // installInfCanvasLagFix(editor, {
+    //   hoverThrottleMs: 28,
+    //   pauseCssAnimationsDuringDrag: true,
+    //   throttleGsapDuringScroll: true,
+    //   throttleGsapDuringDrag: true,
+    //   patchCanvasMutationObservers: false,
+    // });
+
     const idleCallback =
       window.requestIdleCallback ||
       function (cb) {
@@ -142,31 +214,27 @@ export const GJEditor = ({ children }) => {
             const sle = editor.getSelected();
 
             if (!sle) {
-              setCmpRules([]);
+              writeCmpRules(setCmpRules, []);
               return;
             }
 
-            const rules = getCachedComponentRules({
+            // PERFORMANCE: the old code serialized AND parsed the whole
+            // stylesheet on every selection (8 ms with 538 rules, measured
+            // with a real GrapesJS editor) and pushed a NEW array with NEW
+            // random ids every time - which made every cmpRules subscriber
+            // re-render and made the media notifier dot flicker.
+            //
+            // The cache returns the SAME array while the stylesheet did not
+            // change, and `writeCmpRules` keeps the previous array when the
+            // content is equivalent.
+            const result = getCachedComponentRules({
               editor,
               cmp: sle,
-              cssCode: editor.getCss({
-                keepUnusedStyles: true,
-                avoidProtected: true,
-              }),
+              nested: false,
             });
-            // getComponentRules({
-            //   editor,
-            //   cmp: sle,
-            //   cssCode: editor.getCss({
-            //     keepUnusedStyles: true,
-            //     avoidProtected: true,
-            //   }),
-            // });
-
-            // setCmpRules(rules.rules || []);
 
             startTransition(() => {
-              setCmpRules(rules.rules || []);
+              writeCmpRules(setCmpRules, result.rules);
             });
           },
           { timeout: 300 },
@@ -174,9 +242,28 @@ export const GJEditor = ({ children }) => {
       }, 120);
     };
 
+    let componentRefreshFrame = 0;
+
+    const scheduleComponentRefresh = () => {
+      if (componentRefreshFrame) return;
+
+      componentRefreshFrame = requestAnimationFrame(() => {
+        componentRefreshFrame = 0;
+
+        editor.refresh({ tools: true });
+        editor.Canvas.refresh({ all: true, spots: true });
+        editor.Canvas.refreshSpots({ all: true, spots: true });
+      });
+    };
+
     ev.Blocks.categories.add({ id: "others", title: "Others" });
     setMediaCond(localStorage.getItem("media-condition") || "max-width");
-    ev.runCommand("core:component-outline");
+    // ev.runCommand("core:component-outline");
+    editor.getWrapper().set({
+      highlightable: false,
+    });
+
+    // editor.runCommand('core:preview')
 
     isChrome(() => {
       editor.on("canvas:frame:load", ({ window, el }) => {
@@ -190,6 +277,7 @@ export const GJEditor = ({ children }) => {
           `<meta name="viewport" content="width=device-width, initial-scale=1.0">`,
         );
 
+        // iframe.setAttribute("sandbox", "allow-scripts allow-forms allow-popups");
         if (iframe.hasAttribute("src")) return;
 
         iframe.setAttribute("src", "about:srcdoc");
@@ -203,7 +291,7 @@ export const GJEditor = ({ children }) => {
      */
     ev.on("component:deselected", () => {
       updateCurrentEl("");
-      setCmpRules([]);
+      writeCmpRules(setCmpRules, []);
     });
 
     ev.on("component:selected", () => {
@@ -218,7 +306,14 @@ export const GJEditor = ({ children }) => {
        */
       updateCurrentEl(selectedId);
 
-      setRule({ is: false, ruleString: "" });
+      // 🚀 STABLE WRITE: the rule state is read by EVERY property input of
+      // the style panel (useUpdateInputValue). Writing a brand new object on
+      // every selection re-rendered all of them - dozens of inputs - before
+      // the user could even see the new selection. The previous object is
+      // kept when it already describes "no rule".
+      setRule((prev) =>
+        prev && prev.is === false && !prev.ruleString ? prev : { is: false, ruleString: "" },
+      );
       setSelector("");
 
       /**
@@ -237,7 +332,8 @@ export const GJEditor = ({ children }) => {
 
       //   setCmpRules(rules.rules || []);
       // });
-      scheduleRules();
+      
+      // scheduleRules();
 
       if (symbolInfo.isSymbol) {
         sessionStorage.setItem(current_symbol_id, symbolInfo.mainId);
@@ -260,9 +356,10 @@ export const GJEditor = ({ children }) => {
       }
     });
 
-    ev.on(InfinitelyEvents.storage.loadStart, () => {
-      // updateCurrentEl("");
-      // setCmpRules([]);
+    ev.on(InfinitelyEvents.storage.loadEnd, () => {
+      updateCurrentEl("");
+      scheduleRules();
+      scheduleComponentRefresh();
       // setSelectedEl({
       //   currentEl: undefined,
       //   currentElId: undefined,
@@ -310,6 +407,8 @@ export const GJEditor = ({ children }) => {
 
       // setCmpRules(rules.rules || []);
       scheduleRules();
+      editor.refresh({ tools: true });
+      editor.Canvas.refresh({ all: true, spots: true });
     });
 
     ev.on("undo", () => {
@@ -332,6 +431,19 @@ export const GJEditor = ({ children }) => {
 
       // setCmpRules(rules.rules || []);
       scheduleRules();
+      editor.refresh({ tools: true });
+      editor.Canvas.refresh({ all: true, spots: true });
+    });
+
+    ev.on("component:remove", (ev) => {
+      const sle = editor.getSelected();
+      updateCurrentEl(sle?.getId?.());
+      scheduleRules([]);
+      scheduleComponentRefresh();
+    });
+
+    ev.on("component:clone", (ev) => {
+      scheduleComponentRefresh();
     });
 
     // ev.on('canvas:frame:load:head' , (ev)=>{
@@ -346,16 +458,19 @@ export const GJEditor = ({ children }) => {
     //   }
     // })
 
+    // editor.Canvas.getSpotsEl().dir='rtl';
+
     // Assuming DEV_SCRIPT_DEFINITIONS_BEFORE_HEADER_FOR_ALL is in scope
 
-editor.on("canvas:frame:load", (ev) => {
-  const doc = ev.window.document;
-  const head = doc.head;
+    if (isNormal()) {
+      editor.on("canvas:frame:load", (ev) => {
+        const doc = ev.window.document;
+        const head = doc.head;
 
-  // 1. EARLY HOOK: The absolute first script. 
-  // It executes synchronously and patches console before ANY user scripts run.
-  const earlyScript = doc.createElement("script");
-  earlyScript.innerHTML = `
+        // 1. EARLY HOOK: The absolute first script.
+        // It executes synchronously and patches console before ANY user scripts run.
+        const earlyScript = doc.createElement("script");
+        earlyScript.innerHTML = `
     (() => {
       if (window.__infinitelyEarlyConsoleHook) return;
       
@@ -381,26 +496,26 @@ editor.on("canvas:frame:load", (ev) => {
       }
     })();
   `;
-  
-  // Prepend to ensure it's the first element in <head>
-  head.prepend(earlyScript);
 
-  // 2. YOUR CUSTOM SCRIPTS
-  // Inject your dev scripts after the early hook but BEFORE GrapesJS injects user scripts
-  for (const scriptDef of DEV_SCRIPT_DEFINITIONS_BEFORE_HEADER_FOR_ALL) {
-    const script = doc.createElement("script");
-    Object.entries(scriptDef).forEach(([key, value]) => {
-      script.setAttribute(key, value);
-    });
-    head.append(script);
-  }
+        // Prepend to ensure it's the first element in <head>
+        head.prepend(earlyScript);
 
-  // 3. CONSOLE-FEED LOADER
-  // This module script loads asynchronously. Once ready, it takes over the console
-  // and replays everything that was buffered by the early hook.
-  const hookScript = doc.createElement("script");
-  hookScript.type = "module";
-  hookScript.innerHTML = `
+        // 2. YOUR CUSTOM SCRIPTS
+        // Inject your dev scripts after the early hook but BEFORE GrapesJS injects user scripts
+        for (const scriptDef of DEV_SCRIPT_DEFINITIONS_BEFORE_HEADER_FOR_ALL) {
+          const script = doc.createElement("script");
+          Object.entries(scriptDef).forEach(([key, value]) => {
+            script.setAttribute(key, value);
+          });
+          head.append(script);
+        }
+
+        // 3. CONSOLE-FEED LOADER
+        // This module script loads asynchronously. Once ready, it takes over the console
+        // and replays everything that was buffered by the early hook.
+        const hookScript = doc.createElement("script");
+        hookScript.type = "module";
+        hookScript.innerHTML = `
     import { Hook } from "https://esm.sh/console-feed@latest";
 
     const sendToParent = (log) => {
@@ -432,10 +547,10 @@ editor.on("canvas:frame:load", (ev) => {
     }
     console.log("iframeLogs loaded ✨");
   `;
-  
-  head.appendChild(hookScript);
-});
-    
+
+        head.appendChild(hookScript);
+      });
+    }
   };
 
   useSettingsHandler();
@@ -455,9 +570,10 @@ editor.on("canvas:frame:load", (ev) => {
         showOffsets: true,
         keepUnusedStyles: true,
         clearStyles: false,
-        keepEmptyTextNodes: true,
+        keepEmptyTextNodes: false,
         avoidDefaults: true,
         domComponents: { useFrameDoc: true },
+
         richTextEditor: {
           custom: true,
           toolbar: [],
@@ -514,7 +630,7 @@ editor.on("canvas:frame:load", (ev) => {
               return html`
                 <figure
                   id="inf-badge"
-                  class="flex gap-2 items-center p-1 w-full ${symbolInfo.isSymbol
+                  class="flex gap-2  items-center p-1 w-full ${symbolInfo.isSymbol
                     ? "bg-[var(--symbol-color-hover)]"
                     : "bg-brand-primary"}"
                 >

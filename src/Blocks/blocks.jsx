@@ -92,6 +92,20 @@ export const blocks = [
       type: "inf-svg",
     },
   },
+
+  {
+    id: "inf-shortcode",
+    category: "Basic",
+    label: html`<p class="custom-font-size">Shortcode</p>`,
+    media: reactToStringMarkup(Icons.code({ strokeColor: "currentColor" })),
+    attributes: {
+      class: "inf-shortcode-block",
+      "data-inf-shortcode-block": "",
+    },
+    content: {
+      type: "inf-shortcode",
+    },
+  },
   // {
   //   id: "video",
   //   category: "Basic",

@@ -27,6 +27,7 @@ import {
   motionInstanceId,
   project_settings,
   wp_edite_mode,
+  wp_meta,
   wp_page_config,
   wp_rest_base_edite,
   wp_token_vars,
@@ -43,7 +44,10 @@ import {
   buildInteractionsAttributes,
   cleanMotions,
   cloneMotion,
+  decodeHtmlAttribute,
+  decodeObjectHtmlEntities,
   defineRoot,
+  escapeHtmlAttribute,
   filterMotionsByPage,
 } from "@/helpers/bridge";
 import {
@@ -63,7 +67,6 @@ import {
 } from "@/helpers/customEvents";
 import { db } from "@/helpers/db";
 import {
-  AIWorker,
   fetcherWorker,
   keyframesGetterWorker,
   offlineInstallerWorker,
@@ -85,6 +88,8 @@ import {
   random as _random,
   cloneDeep,
   isBoolean,
+  isString,
+  isArray,
 } from "lodash";
 import serializeJavascript from "serialize-javascript";
 import { toast } from "react-toastify";
@@ -94,6 +99,12 @@ import { titleTool } from "@/plugins/tools/titleTool";
 import { componentIconTool } from "@/plugins/tools/componentIconTool";
 import { jsonrepair } from "jsonrepair";
 import { toJSON } from "linkedom";
+import Fuse from "fuse.js";
+import { cloneComponentTool } from "@/plugins/tools/cloneComponent";
+import { checkFeaturesLimit } from "@/helpers/projectPlanLimit";
+import { electronApi } from "@/utils/electronApi";
+import { decode, encode } from "he";
+import * as csstree from "css-tree";
 
 export {
   replaceBlobs,
@@ -136,11 +147,13 @@ export function toJsProp(prop) {
  *
  * @param {string} prop
  */
-export function toKebabCase(prop) {
-  return prop
-    .replace(/([a-z0-9])([A-Z])/g, "$1-$2") // insert - before capital letters
-    .replace(/^-/, "") // remove leading dash if any
-    .toLowerCase();
+export function toKebabCase(prop = "") {
+  return prop.startsWith("--")
+    ? prop
+    : prop
+        .replace(/([a-z0-9])([A-Z])/g, "$1-$2") // insert - before capital letters
+        .replace(/^-/, "") // remove leading dash if any
+        .toLowerCase();
 }
 
 /**
@@ -323,11 +336,12 @@ export function addItemInToolBarForEditor({
   cond = true,
   toolId = "",
   forAll = true,
+  id,
 }) {
   const selectedEl = editor.getSelected();
   const sleType = selectedEl.get("type");
   const toolbar = selectedEl.get("toolbar").map((tb) => {
-    tb.id = hash(tb.label);
+    tb.id = tb.id || hash(tb.label);
     return tb;
   });
   // const isExist = toolbar.find((item) => item.command == commandName);
@@ -336,32 +350,26 @@ export function addItemInToolBarForEditor({
   const setToolbar = () => {
     !editor.Commands.has(commandName) &&
       editor.Commands.add(commandName, commandCallback);
-
+    // console.log('tool label : ' , label);
+    const labelWillRender =
+      label ||
+      `<svg fill="#fff" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" stroke="#fff"><g id="SVGRepo_bgCarrier" stroke-width="0"></g><g id="SVGRepo_tracerCarrier" stroke-linecap="round" stroke-linejoin="round"></g><g id="SVGRepo_iconCarrier"><path d="m3.553 18.895 4 2a1.001 1.001 0 0 0 .894 0L12 19.118l3.553 1.776a.99.99 0 0 0 .894.001l4-2c.339-.17.553-.516.553-.895v-5c0-.379-.214-.725-.553-.895L17 10.382V6c0-.379-.214-.725-.553-.895l-4-2a1 1 0 0 0-.895 0l-4 2C7.214 5.275 7 5.621 7 6v4.382l-3.447 1.724A.998.998 0 0 0 3 13v5c0 .379.214.725.553.895zM8 12.118l2.264 1.132-2.913 1.457-2.264-1.132L8 12.118zm4-2.5 3-1.5v2.264l-3 1.5V9.618zm6.264 3.632-2.882 1.441-2.264-1.132L16 12.118l2.264 1.132zM8 18.882l-.062-.031V16.65L11 15.118v2.264l-3 1.5zm8 0v-2.264l3-1.5v2.264l-3 1.5zM12 5.118l2.264 1.132-2.882 1.441-2.264-1.132L12 5.118z"></path></g></svg>`;
     const newTool = {
-      label: label,
+      label: labelWillRender,
       category: "custom",
       command: commandName,
-      id: hash(label),
+      id: id || hash(labelWillRender),
     };
 
-    // if( JSON.stringify([newTool, ...toolbar]) ==  JSON.stringify(toolbar)){
-    //   console.warn('sherbtaha ya ahbal ?????????????????????????????????????');
-    //   return;
-    // }
-
-    // if (!isExist) {
-
-    //   console.log("another 1");
-    // } else {
-    //   selectedEl.set({
-    //     toolbar: toolbar,
-    //   });
-    // console.log("another 2");
     selectedEl.set({
       ...selectedEl.props(),
       toolbar: [
         (isFunction(cond) ? cond() : cond) ? newTool : null,
         ...toolbar.filter((tb) => tb.id && !tb.id.includes(newTool.id)),
+        // .filter(
+        //   (tlb) =>
+        //     tlb.command !== "tlb-delete" && tlb.command !== "tlb-clone",
+        // ),
       ].filter(Boolean),
     });
 
@@ -376,6 +384,10 @@ export function addItemInToolBarForEditor({
     //   });
   };
 
+  // NOTE: the old code logged the whole toolbar here. This function is
+  // called once per tool per selection (10 times), and logging on the
+  // selection path is a real cost in the editor - so it is gone.
+
   // if (!showInDynamic) return;
   return setToolbar();
 }
@@ -384,119 +396,839 @@ export function addItemInToolBarForEditor({
  *
  * @param {import('grapesjs').Editor} editor
  */
+/**
+ * @param {import('grapesjs').Editor} editor
+ */
+/**
+ * Low-overhead custom GrapesJS toolbar.
+ *
+ * Optimized for rapid component selection:
+ * - No animation-frame delay for selection changes.
+ * - Reuses toolbar DOM whenever the labels remain unchanged.
+ * - Uses delegated events instead of per-item event handlers.
+ * - Keeps one ResizeObserver and one set of window listeners.
+ * - Updates current tool references without stale commands.
+ *
+ * @param {import('grapesjs').Editor} editor
+ */
+
+// let activeEditor = null;
+// let activeSelected = null;
+// let activeSelectedEl = null;
+// let activeCanvasWindow = null;
+// let activeToolbarEl = null;
+
+// let toolbarMenu = null;
+// let toolbarSignature = "";
+// let toolbarReady = false;
+
+// let resizeObserver = null;
+// let positionRaf = 0;
+// let retryRaf = 0;
+// let generation = 0;
+
+// let editorCleanup = null;
+// let menuCleanup = null;
+
+// const MOVE_COMMAND = "tlb-move";
+
+// export function renderToolbar(editor) {
+//   if (!editor) return;
+
+//   if (activeEditor !== editor) {
+//     destroyToolbar();
+
+//     activeEditor = editor;
+//     activeToolbarEl = editor.Canvas.getToolbarEl();
+//     activeCanvasWindow = editor.Canvas.getWindow();
+
+//     setupToolbarEvents(editor);
+//   }
+
+//   // Render synchronously: do not wait an extra frame to switch selection.
+//   executeRenderToolbar(editor);
+// }
+
+// function executeRenderToolbar(editor) {
+//   const toolbarEl = activeToolbarEl;
+//   const selected = editor.getSelected();
+
+//   if (!toolbarEl) return;
+
+//   if (!selected) {
+//     activeSelected = null;
+//     activeSelectedEl = null;
+
+//     if (positionRaf) {
+//       cancelAnimationFrame(positionRaf);
+//       positionRaf = 0;
+//     }
+
+//     resizeObserver?.disconnect();
+
+//     toolbarReady = false;
+//     toolbarEl.classList.remove("toolbar-ready");
+//     toolbarEl.replaceChildren();
+
+//     toolbarMenu = null;
+//     toolbarSignature = "";
+
+//     return;
+//   }
+
+//   const selectedEl = selected.getEl();
+
+//   if (!selectedEl) {
+//     scheduleRetry(editor);
+//     return;
+//   }
+
+//   if (retryRaf) {
+//     cancelAnimationFrame(retryRaf);
+//     retryRaf = 0;
+//   }
+
+//   // Ignore duplicate calls for the current selection.
+//   if (
+//     selected === activeSelected &&
+//     selectedEl === activeSelectedEl
+//   ) {
+//     updateToolbarPosition();
+//     return;
+//   }
+
+//   ++generation;
+
+//   activeSelected = selected;
+//   activeSelectedEl = selectedEl;
+
+//   const tools = selected.toolbar || [];
+
+//   // Labels and item types determine whether the DOM needs rebuilding.
+//   const signature = tools
+//     .map((tool) => {
+//       const label = tool.label || "";
+//       const isMove = tool.command === MOVE_COMMAND;
+
+//       return `${isMove ? "m" : "b"}:${label}`;
+//     })
+//     .join("\u0000");
+
+//   if (!toolbarMenu || signature !== toolbarSignature) {
+//     toolbarMenu = buildToolbarMenu();
+
+//     toolbarSignature = signature;
+//     toolbarEl.replaceChildren(toolbarMenu);
+//   }
+
+//   // Always refresh references, even when the DOM is reused.
+//   const items = toolbarMenu.children;
+
+//   for (let i = 0; i < tools.length; i++) {
+//     items[i]._toolbarTool = tools[i];
+//   }
+
+//   const symbolInfo = getInfinitelySymbolInfo(selected);
+
+//   toolbarEl.classList.toggle(
+//     "symbol-bg",
+//     Boolean(symbolInfo?.isSymbol)
+//   );
+
+//   // Keep an already-visible toolbar visible during component switches.
+//   // This avoids triggering the opacity transition on every selection.
+//   updateToolbarPosition();
+// }
+
+// function buildToolbarMenu() {
+//   const menu = document.createElement("menu");
+//   menu.className = "gjs-toolbar-items";
+
+//   const fragment = document.createDocumentFragment();
+//   const tools = activeSelected?.toolbar || [];
+
+//   for (const tool of tools) {
+//     const item = document.createElement("li");
+
+//     item.className = "gjs-toolbar-item";
+//     item._toolbarTool = tool;
+
+//     if (tool.command === MOVE_COMMAND) {
+//       item.draggable = true;
+//       item.classList.add("gjs-no-touch-actions");
+//     }
+
+//     item.insertAdjacentHTML("beforeend", tool.label || "");
+
+//     fragment.appendChild(item);
+//   }
+
+//   menu.appendChild(fragment);
+
+//   // One delegated handler for all toolbar buttons.
+//   const onClick = (event) => {
+//     const item = event.target.closest(".gjs-toolbar-item");
+
+//     if (!item || !menu.contains(item)) return;
+//     if (item._toolbarTool?.command === MOVE_COMMAND) return;
+
+//     const tool = item._toolbarTool;
+
+//     addClickClass(item, "click");
+//     executeToolCommand(activeEditor, tool);
+//   };
+
+//   const onMouseDown = (event) => {
+//     const item = event.target.closest(".gjs-toolbar-item");
+
+//     if (!item || !menu.contains(item)) return;
+//     if (item._toolbarTool?.command !== MOVE_COMMAND) return;
+
+//     event.preventDefault();
+//     event.stopPropagation();
+
+//     executeToolCommand(activeEditor, item._toolbarTool);
+//   };
+
+//   menu.addEventListener("click", onClick);
+//   menu.addEventListener("mousedown", onMouseDown);
+
+//   menuCleanup = () => {
+//     menu.removeEventListener("click", onClick);
+//     menu.removeEventListener("mousedown", onMouseDown);
+//     menuCleanup = null;
+//   };
+
+//   return menu;
+// }
+
+// function executeToolCommand(editor, tool) {
+//   if (!editor || !tool) return;
+
+//   if (typeof tool.command === "string") {
+//     editor.runCommand(tool.command);
+//   } else if (typeof tool.command === "function") {
+//     tool.command(editor);
+//   }
+// }
+
+// function setupToolbarEvents(editor) {
+//   const canvasWindow = activeCanvasWindow;
+
+//   const onViewportChange = () => {
+//     schedulePositionUpdate();
+//   };
+
+//   canvasWindow.addEventListener("resize", onViewportChange);
+//   canvasWindow.addEventListener("scroll", onViewportChange, {
+//     passive: true,
+//     capture: true,
+//   });
+
+//   const ResizeObserverClass =
+//     canvasWindow.ResizeObserver ||
+//     (typeof ResizeObserver !== "undefined"
+//       ? ResizeObserver
+//       : null);
+
+//   if (ResizeObserverClass) {
+//     resizeObserver = new ResizeObserverClass(() => {
+//       schedulePositionUpdate();
+//     });
+//   }
+
+//   editorCleanup = () => {
+//     canvasWindow.removeEventListener("resize", onViewportChange);
+//     canvasWindow.removeEventListener(
+//       "scroll",
+//       onViewportChange,
+//       true
+//     );
+
+//     resizeObserver?.disconnect();
+//     resizeObserver = null;
+
+//     editorCleanup = null;
+//   };
+// }
+
+// function updateToolbarPosition() {
+//   const editor = activeEditor;
+//   const toolbarEl = activeToolbarEl;
+//   const selected = activeSelected;
+//   const selectedEl = activeSelectedEl;
+//   const canvasWindow = activeCanvasWindow;
+
+//   if (
+//     !editor ||
+//     !toolbarEl ||
+//     !selected ||
+//     !selectedEl ||
+//     !canvasWindow ||
+//     !selectedEl.isConnected
+//   ) {
+//     return;
+//   }
+
+//   // Read geometry after updating the toolbar's contents.
+//   const rect = selectedEl.getBoundingClientRect();
+//   const toolbarRect = toolbarEl.getBoundingClientRect();
+
+//   const realRight = canvasWindow.innerWidth - rect.right;
+
+//   const targetClass =
+//     realRight <= toolbarRect.width + 100
+//       ? "forceRight"
+//       : "forceLeft";
+
+//   if (!toolbarEl.classList.contains(targetClass)) {
+//     toolbarEl.classList.remove("forceLeft", "forceRight");
+//     toolbarEl.classList.add(targetClass);
+//   }
+
+//   if (!toolbarReady) {
+//     toolbarReady = true;
+//     toolbarEl.classList.add("toolbar-ready");
+//   }
+
+//   // Reuse the same observer, changing only its target.
+//   if (resizeObserver) {
+//     resizeObserver.disconnect();
+//     resizeObserver.observe(selectedEl);
+//     resizeObserver.observe(toolbarEl);
+//   }
+// }
+
+// function schedulePositionUpdate() {
+//   if (positionRaf) return;
+
+//   positionRaf = requestAnimationFrame(() => {
+//     positionRaf = 0;
+//     updateToolbarPosition();
+//   });
+// }
+
+// function scheduleRetry(editor) {
+//   if (retryRaf) return;
+
+//   const currentGeneration = generation;
+
+//   retryRaf = requestAnimationFrame(() => {
+//     retryRaf = 0;
+
+//     if (
+//       activeEditor !== editor ||
+//       currentGeneration !== generation
+//     ) {
+//       return;
+//     }
+
+//     executeRenderToolbar(editor);
+//   });
+// }
+
+// function destroyToolbar() {
+//   ++generation;
+
+//   if (positionRaf) {
+//     cancelAnimationFrame(positionRaf);
+//     positionRaf = 0;
+//   }
+
+//   if (retryRaf) {
+//     cancelAnimationFrame(retryRaf);
+//     retryRaf = 0;
+//   }
+
+//   editorCleanup?.();
+//   menuCleanup?.();
+
+//   resizeObserver?.disconnect();
+//   resizeObserver = null;
+
+//   activeToolbarEl?.classList.remove("toolbar-ready");
+
+//   activeEditor = null;
+//   activeSelected = null;
+//   activeSelectedEl = null;
+//   activeCanvasWindow = null;
+//   activeToolbarEl = null;
+
+//   toolbarMenu = null;
+//   toolbarSignature = "";
+//   toolbarReady = false;
+// }
+
+/**
+ * @param {import('grapesjs').Editor} editor
+ */
+let renderToolbarTimer = null;
+
+// Stable UI ids for the same fixed command allowlist exposed by
+// inf_component_toolbar_run. Toolbar <li> elements are generated, so they need
+// explicit data-mcp-control attributes instead of label-derived ids.
+const MCP_TOOLBAR_CONTROL_IDS = Object.freeze({
+  "inf:clone-component": "componentToolbar.clone",
+  "run:pv-mount": "componentToolbar.mount",
+  "run:pv-unmount": "componentToolbar.unmount",
+  "run:play-gsap-motion": "componentToolbar.runMotion",
+  "run:kill-gsap-motion": "componentToolbar.killMotion",
+  "open:symbol-code-editor:modal": "componentToolbar.symbolCode",
+  "open:symbols:modal": "componentToolbar.createSymbol",
+  "open:reusable-creator:modal": "componentToolbar.createTemplate",
+  "open:dynamic-templates-creator:modal":
+    "componentToolbar.createDynamicTemplate",
+});
+
 export function renderToolbar(editor) {
+  if (renderToolbarTimer) clearTimeout(renderToolbarTimer);
+
+  renderToolbarTimer = setTimeout(() => {
+    renderToolbarTimer = null;
+    executeRenderToolbar(editor);
+  }, 16);
+}
+
+function executeRenderToolbar(editor) {
   const toolbarEl = editor.Canvas.getToolbarEl();
   const sle = editor.getSelected();
+
   if (!sle) {
-    console.warn("Not selected element to render toolbar!");
     return;
   }
 
-  // FIX: If the element isn't in the DOM yet, wait a tick and try again
   if (!sle.getEl()) {
-    // setTimeout(() => renderToolbar(editor), 50);
+    setTimeout(() => executeRenderToolbar(editor), 50);
     return;
   }
+
+  toolbarEl.classList.remove("toolbar-ready");
 
   const symbolInfo = getInfinitelySymbolInfo(sle);
-  const toolbarItemsClass = `gjs-toolbar-items`;
-  const toolbarItemClass = `gjs-toolbar-item`;
-  const toolbarItemsEl = toolbarEl.querySelector(`.${toolbarItemsClass}`);
   const cmpTools = sle.toolbar;
-  const moveCommand = `tlb-move`;
-  const noTouchClass = `gjs-no-touch-actions`;
-  const rect = sle.getEl().getBoundingClientRect();
-  const realRight = Math.round(
-    editor.Canvas.getWindow().innerWidth - rect.right,
-  );
-  console.log(
-    realRight,
-    rect.right,
-    window.innerWidth,
-    editor.Canvas.getWindow().innerWidth,
-    "real right",
-  );
+  const moveCommand = "tlb-move";
 
-  if (realRight <= 10) {
-    toolbarEl.classList.remove("forceLift");
-    toolbarEl.classList.add("forceRight");
-    // toolbarEl.style.left = "unset";
-    // toolbarEl.style.right = "0px";
-  } else {
-    toolbarEl.classList.remove("forceRight");
-    toolbarEl.classList.add("forceLeft");
-    // toolbarEl.style.left = `0px`;
-    // toolbarEl.style.right = "unset";
-  }
-
-  // const sheet =document.styleSheets[0];
-
-  // sheet.insertRule(`.tb-top{top:${newTopValue}!important}`);
-  // toolbarEl.classList.add("tb-top");
   toolbarEl.innerHTML = "";
-  const newToolbarItemsEl = document.createElement("menu");
-  newToolbarItemsEl.className = toolbarItemsClass;
 
-  //====================Append Component icon & title===========
-  // const cmpIconEl = document.createElement("li");
-  // cmpIconEl.innerHTML = sle.getIcon();
+  const menu = document.createElement("menu");
+  menu.className = "gjs-toolbar-items";
 
-  // const cmpTitleEl = document.createElement("li");
-  // cmpTitleEl.innerHTML = sle.getName();
-  // newToolbarItemsEl.appendChild(cmpIconEl);
-  // newToolbarItemsEl.appendChild(cmpTitleEl);
+  const fragment = document.createDocumentFragment();
 
-  //====================Append Tools===========
   cmpTools.forEach((tool) => {
-    const toolEl = document.createElement("li");
-    toolEl.className = toolbarItemClass;
-    if (tool.command == moveCommand) {
-      toolEl.draggable = "true";
-      toolEl.classList.add(noTouchClass);
+    const item = document.createElement("li");
+    item.className = "gjs-toolbar-item";
+    const mcpControlId = MCP_TOOLBAR_CONTROL_IDS[tool.command];
+    if (mcpControlId) item.setAttribute("data-mcp-control", mcpControlId);
+
+    if (tool.command === moveCommand) {
+      item.draggable = true;
+      item.classList.add("gjs-no-touch-actions");
     }
-    toolEl.insertAdjacentHTML("beforeend", tool.label);
-    if (tool.command == moveCommand) {
-      toolEl.addEventListener("mousedown", (ev) => {
+
+    item.insertAdjacentHTML("beforeend", tool.label);
+
+    if (tool.command === moveCommand) {
+      item.addEventListener("mousedown", (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
-        if (typeof tool.command == "string") {
+
+        if (typeof tool.command === "string") {
           editor.runCommand(tool.command);
-        } else if (typeof tool.command == "function") {
+        } else if (typeof tool.command === "function") {
           tool.command(editor);
         }
       });
     } else {
-      toolEl.addEventListener("click", (ev) => {
+      item.addEventListener("click", (ev) => {
         addClickClass(ev.currentTarget, "click");
-        if (typeof tool.command == "string") {
+
+        if (typeof tool.command === "string") {
           editor.runCommand(tool.command);
-        } else if (typeof tool.command == "function") {
+        } else if (typeof tool.command === "function") {
           tool.command(editor);
         }
       });
     }
-    newToolbarItemsEl.appendChild(toolEl);
+
+    fragment.appendChild(item);
   });
 
-  toolbarEl.appendChild(newToolbarItemsEl);
-  const toolbarItemsEls = toolbarEl.querySelector(`.${toolbarItemsClass}`);
-  console.log("toolbar items els : ", toolbarItemsEls);
+  menu.appendChild(fragment);
+  toolbarEl.appendChild(menu);
 
-  if (symbolInfo.isSymbol) {
-    console.log("i am symbol");
-    toolbarEl.classList.add("symbol-bg");
-  } else {
-    toolbarEl.classList.remove("symbol-bg");
-  }
+  toolbarEl.classList.toggle("symbol-bg", Boolean(symbolInfo?.isSymbol));
 
-  //   const top = toolbarEl.style.top;
-  // const newTopValue = `${toolbarEl.style.top + (top < 0 ? -5 : 5)}px!important`;
-  // toolbarEl.style.top = newTopValue
+  // IMPORTANT: do NOT use editor.Canvas.refresh({ all: true })
+  editor.refresh({ tools: true });
 
-  // setTimeout(() => {
+  let updateRaf = 0;
 
-  //  }, 0);
+  const updatePosition = () => {
+    if (updateRaf) cancelAnimationFrame(updateRaf);
+
+    updateRaf = requestAnimationFrame(() => {
+      updateRaf = 0;
+
+      const selectedEl = sle.getEl();
+      if (!selectedEl) return;
+
+      const rect = selectedEl.getBoundingClientRect();
+      const toolbarRect = toolbarEl.getBoundingClientRect();
+      const canvasWindow = editor.Canvas.getWindow();
+
+      const realRight = Math.round(canvasWindow.innerWidth - rect.right);
+      const targetClass =
+        realRight <= toolbarRect.width + 100 ? "forceRight" : "forceLeft";
+
+      if (!toolbarEl.classList.contains(targetClass)) {
+        toolbarEl.classList.remove("forceLeft", "forceRight");
+        toolbarEl.classList.add(targetClass);
+      }
+
+      requestAnimationFrame(() => {
+        toolbarEl.classList.add("toolbar-ready");
+      });
+    });
+  };
+
+  updatePosition();
+
+  const el = sle.getEl();
+
+  const cleanup = () => {
+    if (updateRaf) {
+      cancelAnimationFrame(updateRaf);
+      updateRaf = 0;
+    }
+
+    el.removeEventListener("resize", updatePosition);
+    editor.off("component:remove", cleanup);
+    editor.off("component:deselected", cleanup);
+
+    toolbarEl.classList.remove("toolbar-ready");
+  };
+
+  el.addEventListener("resize", updatePosition);
+  editor.on("component:remove", cleanup);
+  editor.on("component:deselected", cleanup);
 }
+
+// export function renderToolbar(editor) {
+//   const toolbarEl = editor.Canvas.getToolbarEl();
+//   const sle = editor.getSelected();
+
+//   if (!sle || !sle.getEl()) {
+//     console.warn("Not selected element to render toolbar!");
+//     return;
+//   }
+
+//   // Hide toolbar immediately
+//   toolbarEl.classList.remove("toolbar-ready");
+
+//   const symbolInfo = getInfinitelySymbolInfo(sle);
+//   const toolbarItemsClass = `gjs-toolbar-items`;
+//   const toolbarItemClass = `gjs-toolbar-item`;
+//   const cmpTools = sle.toolbar;
+//   const moveCommand = `tlb-move`;
+//   const noTouchClass = `gjs-no-touch-actions`;
+
+//   // Build toolbar DOM
+//   toolbarEl.innerHTML = "";
+//   const newToolbarItemsEl = document.createElement("menu");
+//   newToolbarItemsEl.className = toolbarItemsClass;
+
+//   const fragment = document.createDocumentFragment();
+//   cmpTools.forEach((tool) => {
+//     const toolEl = document.createElement("li");
+//     toolEl.className = toolbarItemClass;
+
+//     if (tool.command === moveCommand) {
+//       toolEl.draggable = "true";
+//       toolEl.classList.add(noTouchClass);
+//     }
+
+//     toolEl.insertAdjacentHTML("beforeend", tool.label);
+
+//     if (tool.command === moveCommand) {
+//       toolEl.addEventListener("mousedown", (ev) => {
+//         ev.preventDefault();
+//         ev.stopPropagation();
+//         if (typeof tool.command === "string") {
+//           editor.runCommand(tool.command);
+//         } else if (typeof tool.command === "function") {
+//           tool.command(editor);
+//         }
+//       });
+//     } else {
+//       toolEl.addEventListener("click", (ev) => {
+//         addClickClass(ev.currentTarget, "click");
+//         if (typeof tool.command === "string") {
+//           editor.runCommand(tool.command);
+//         } else if (typeof tool.command === "function") {
+//           tool.command(editor);
+//         }
+//       });
+//     }
+
+//     fragment.appendChild(toolEl);
+//   });
+
+//   newToolbarItemsEl.appendChild(fragment);
+//   toolbarEl.appendChild(newToolbarItemsEl);
+
+//   toolbarEl.classList.toggle("symbol-bg", Boolean(symbolInfo.isSymbol));
+
+//   // Let GrapesJS calculate position
+//   editor.refresh({ tools: true });
+//   editor.Canvas.refresh({ all: true, spots: true });
+
+//   // Optimized position update - single rAF, no setTimeout
+//   let updateRaf = 0;
+//   let lastRect = null;
+
+//   const updatePosition = () => {
+//     if (updateRaf) cancelAnimationFrame(updateRaf);
+
+//     updateRaf = requestAnimationFrame(() => {
+//       updateRaf = 0;
+
+//       const selectedEl = sle.getEl();
+//       if (!selectedEl) return;
+
+//       // Batch all DOM reads
+//       const rect = selectedEl.getBoundingClientRect();
+//       const toolElRect = toolbarEl.getBoundingClientRect();
+//       const canvasWindow = editor.Canvas.getWindow();
+
+//       // Check if position changed significantly (avoid unnecessary updates)
+//       const rectChanged = !lastRect ||
+//         Math.abs(rect.left - lastRect.left) > 1 ||
+//         Math.abs(rect.top - lastRect.top) > 1;
+
+//       if (!rectChanged) {
+//         toolbarEl.classList.add("toolbar-ready");
+//         return;
+//       }
+
+//       lastRect = { left: rect.left, top: rect.top };
+
+//       const realRight = Math.round(canvasWindow.innerWidth - rect.right);
+//       const targetClass = realRight <= toolElRect.width + 100 ? "forceRight" : "forceLeft";
+
+//       // Only update class if changed
+//       if (!toolbarEl.classList.contains(targetClass)) {
+//         toolbarEl.classList.remove("forceLeft", "forceRight");
+//         toolbarEl.classList.add(targetClass);
+//       }
+
+//       // Reveal toolbar after one frame
+//       requestAnimationFrame(() => {
+//         toolbarEl.classList.add("toolbar-ready");
+//       });
+//     });
+//   };
+
+//   // Initial reveal - no delay
+//   updatePosition();
+
+//   // Cleanup function
+//   const el = sle.getEl();
+//   const cleanup = () => {
+//     if (updateRaf) {
+//       cancelAnimationFrame(updateRaf);
+//       updateRaf = 0;
+//     }
+//     el.removeEventListener("resize", updatePosition);
+//     editor.off("component:remove", cleanup);
+//     editor.off("component:deselected", cleanup);
+//     toolbarEl.classList.remove("toolbar-ready");
+//   };
+
+//   // Only listen to resize (removed animation/transition listeners)
+//   el.addEventListener("resize", updatePosition);
+//   editor.on("component:remove", cleanup);
+//   editor.on("component:deselected", cleanup);
+// }
+// export function renderToolbar(editor) {
+//   const toolbarEl = editor.Canvas.getToolbarEl();
+//   const sle = editor.getSelected();
+
+//   if (!sle) {
+//     console.warn("Not selected element to render toolbar!");
+//     return;
+//   }
+
+//   if (!sle.getEl()) {
+//     return;
+//   }
+
+//   // ==========================================
+//   // 1. HIDE TOOLBAR BEFORE ANYTHING
+//   // ==========================================
+//   toolbarEl.classList.remove("toolbar-ready");
+
+//   const symbolInfo = getInfinitelySymbolInfo(sle);
+//   const toolbarItemsClass = `gjs-toolbar-items`;
+//   const toolbarItemClass = `gjs-toolbar-item`;
+//   const cmpTools = sle.toolbar;
+//   const moveCommand = `tlb-move`;
+//   const noTouchClass = `gjs-no-touch-actions`;
+
+//   // ==========================================
+//   // 2. BUILD TOOLBAR DOM
+//   // ==========================================
+//   toolbarEl.innerHTML = "";
+
+//   const newToolbarItemsEl = document.createElement("menu");
+//   newToolbarItemsEl.className = toolbarItemsClass;
+
+//   cmpTools.forEach((tool) => {
+//     const toolEl = document.createElement("li");
+//     toolEl.className = toolbarItemClass;
+
+//     if (tool.command === moveCommand) {
+//       toolEl.draggable = "true";
+//       toolEl.classList.add(noTouchClass);
+//     }
+
+//     toolEl.insertAdjacentHTML("beforeend", tool.label);
+
+//     if (tool.command === moveCommand) {
+//       toolEl.addEventListener("mousedown", (ev) => {
+//         ev.preventDefault();
+//         ev.stopPropagation();
+
+//         if (typeof tool.command === "string") {
+//           editor.runCommand(tool.command);
+//         } else if (typeof tool.command === "function") {
+//           tool.command(editor);
+//         }
+//       });
+//     } else {
+//       toolEl.addEventListener("click", (ev) => {
+//         addClickClass(ev.currentTarget, "click");
+
+//         if (typeof tool.command === "string") {
+//           editor.runCommand(tool.command);
+//         } else if (typeof tool.command === "function") {
+//           tool.command(editor);
+//         }
+//       });
+//     }
+
+//     newToolbarItemsEl.appendChild(toolEl);
+//   });
+
+//   toolbarEl.appendChild(newToolbarItemsEl);
+
+//   if (symbolInfo.isSymbol) {
+//     toolbarEl.classList.add("symbol-bg");
+//   } else {
+//     toolbarEl.classList.remove("symbol-bg");
+//   }
+
+//   // ==========================================
+//   // 3. LET GRAPESJS CALCULATE TOP/LEFT
+//   // ==========================================
+//   editor.refresh({ tools: true });
+//   editor.Canvas.refresh({ all: true, spots: true });
+
+//   // ==========================================
+//   // 4. DEBOUNCED POSITION UPDATE
+//   // ==========================================
+//   let updateTimeout;
+
+//   const updatePosition = () => {
+//     clearTimeout(updateTimeout);
+
+//     updateTimeout = setTimeout(() => {
+//       requestAnimationFrame(() => {
+//         const selectedEl = sle.getEl();
+
+//         if (!selectedEl) return;
+
+//         const rect = selectedEl.getBoundingClientRect();
+//         const canvasWindow = editor.Canvas.getWindow();
+
+//         const realRight = Math.round(
+//           canvasWindow.innerWidth - rect.right
+//         );
+
+//         const toolElRect = toolbarEl.getBoundingClientRect();
+
+//         const targetClass =
+//           realRight <= toolElRect.width + 100
+//             ? "forceRight"
+//             : "forceLeft";
+
+//         // Only change class if needed
+//         if (!toolbarEl.classList.contains(targetClass)) {
+//           toolbarEl.classList.remove("forceLeft", "forceRight");
+//           toolbarEl.classList.add(targetClass);
+//         }
+
+//         // Wait one more frame so GrapesJS inline top/left are applied
+//         requestAnimationFrame(() => {
+//           toolbarEl.classList.add("toolbar-ready");
+//         });
+//       });
+//     }, 50);
+//   };
+
+//   // Initial reveal
+//   setTimeout(updatePosition, 30);
+
+//   // ==========================================
+//   // 5. LISTENERS
+//   // ==========================================
+//   const el = sle.getEl();
+
+//   el.addEventListener("resize", updatePosition);
+//   el.addEventListener("animationstart", updatePosition);
+//   el.addEventListener("animationend", updatePosition);
+//   el.addEventListener("transitionstart", updatePosition);
+//   el.addEventListener("transitionend", updatePosition);
+
+//   const removeEls = () => {
+//     el.removeEventListener("resize", updatePosition);
+//     el.removeEventListener("animationstart", updatePosition);
+//     el.removeEventListener("animationend", updatePosition);
+//     el.removeEventListener("transitionstart", updatePosition);
+//     el.removeEventListener("transitionend", updatePosition);
+
+//     editor.off("component:remove", removeEls);
+//     editor.off("component:deselected", removeEls);
+
+//     // Hide toolbar when deselected/removed
+//     toolbarEl.classList.remove("toolbar-ready");
+//   };
+
+//   editor.on("component:remove", removeEls);
+//   editor.on("component:deselected", removeEls);
+// }
+
+/**
+ * The signature of a toolbar: the tools it contains, in order.
+ *
+ * Used to know whether the toolbar of a component was ALREADY built. The
+ * toolbar used to be rebuilt from scratch on EVERY selection: ten tool tasks
+ * (each one a `get` + a `set` on the component) and two full toolbar renders.
+ */
+const toolbarSignature = (tools) =>
+  (Array.isArray(tools) ? tools : [])
+    .map((tool) => `${tool?.command || ""}|${tool?.id || ""}`)
+    .join(",");
+
+/**
+ * The components whose toolbar is already built, with the signature of the
+ * toolbar they ended up with.
+ *
+ * Selecting the same component again (switching back and forth between two
+ * elements is the most common interaction) then costs ONE toolbar render
+ * instead of ten tool tasks and two renders.
+ */
+const builtToolbars = new WeakMap();
 
 /**
  *
@@ -505,11 +1237,44 @@ export function renderToolbar(editor) {
  * @returns
  */
 export function initToolbar(editor, cmp) {
+  const safe = (fn, fallback) => {
+    try {
+      return fn();
+    } catch {
+      return fallback;
+    }
+  };
+
   const sle = cmp || editor.getSelected();
+
   if (!sle) {
     console.error(`No element selected to init toolbar`);
     return;
   }
+
+  if (safe(() => sle.is?.("wrapper"), false)) {
+    return;
+  }
+
+  if (sle.__infToolbarInitializing) {
+    return;
+  }
+
+  // 🚀 The toolbar of this component was already built and did not change
+  // since: there is nothing to rebuild. Only the toolbar has to be rendered
+  // for the new selection.
+  const currentTools = safe(() => sle.get("toolbar") || [], []);
+  const currentSignature = toolbarSignature(currentTools);
+
+  if (builtToolbars.get(sle) === currentSignature) {
+    if (editor.getSelected() === sle) {
+      renderToolbar(editor);
+    }
+    return;
+  }
+
+  sle.__infToolbarInitializing = true;
+
   const moveTool = {
     id: "MTU0NDc=",
     command: "tlb-move",
@@ -522,71 +1287,390 @@ export function initToolbar(editor, cmp) {
     },
   };
 
-  const props = sle.props();
-  const newTools = sle.toolbar
+  const props = safe(() => sle.props(), {});
+
+  const currentToolbar = Array.isArray(sle.toolbar) ? [...sle.toolbar] : [];
+
+  const baseTools = currentToolbar
     .map((tool) => {
       if (props.draggable && tool.command == "tlb-move") return tool;
       if (!props.draggable && tool.command == "tlb-move") return null;
-
       return tool;
     })
     .filter(Boolean);
 
-  if (props.draggable && !newTools.find((tb) => tb.command == "tlb-move")) {
-    newTools.unshift(moveTool);
+  if (props.draggable && !baseTools.find((tb) => tb.command == "tlb-move")) {
+    baseTools.unshift(moveTool);
   }
 
-  // --- NEW: ADD ICON AND TITLE AS TOOLBAR ITEMS ---
-  // const iconTool = {
-  //   id: "icon-toolbar-item",
-  //   attributes: { class: "gjs-toolbar-item gjs-toolbar-title-icon" },
-  //   label: sle.getIcon() || "", // GrapesJS natively renders this HTML
-  //   command: "", // Empty command makes it display-only
-  // };
+  const originalSet = sle.set;
 
-  // const titleTool = {
-  //   id: "title-toolbar-item",
-  //   attributes: { class: "gjs-toolbar-item gjs-toolbar-title-text" },
-  //   label: `<span style="pointer-events: none; font-weight: bold;">${sle.getName() || "Component"}</span>`,
-  //   command: "",
-  // };
+  const setToolbarSilently = (toolbarValue) => {
+    return originalSet.call(sle, { toolbar: toolbarValue }, { silent: true });
+  };
 
-  // const toolsAfterUpdate = newTools;
+  setToolbarSilently(baseTools);
 
-  // const toolsAfterUpdateWithNews = [iconTool, titleTool, ...toolsAfterUpdate];
+  // ---------------------------------------------------------------------------
+  // FAST TOOLBAR
+  // ---------------------------------------------------------------------------
+  // The extra tools (symbol editor, mount, motion, templates...) used to be
+  // built in chunks of three per animation frame, and the toolbar was only
+  // rendered AFTER all of them - so the toolbar was invisible for ~4 frames
+  // (and the whole work was on the critical path of the selection).
+  //
+  // Now the toolbar is rendered IMMEDIATELY with the tools the component
+  // already has, and it is rendered again when the extra tools are ready.
+  // The user sees a toolbar right away, the extra buttons appear a tick
+  // later.
+  if (editor.getSelected() === sle) {
+    renderToolbar(editor);
+  }
 
-  // const toolsAfterUpdateFilterd = [
-  //   ...new Map(
-  //     toolsAfterUpdateWithNews.map((tool) => [tool.id, tool]),
-  //   ).values(),
-  // ];
+  sle.set = function (key, value, opts) {
+    try {
+      if (typeof key === "string" && key === "toolbar") {
+        return setToolbarSilently(value);
+      }
 
-  // sle.set({
-  //   toolbar: toolsAfterUpdateFilterd,
-  // });
+      if (key && typeof key === "object" && "toolbar" in key) {
+        return setToolbarSilently(key.toolbar);
+      }
+    } catch (error) {
+      return originalSet.call(this, key, value, opts);
+    }
 
-  sle.set({
-    toolbar: newTools,
-  });
+    return originalSet.call(this, key, value, opts);
+  };
 
-  symbolCodeEditor(editor);
+  const tasks = [
+    // cloneComponentTool,
+    symbolCodeEditor,
+    mountAppTool,
+    unMountAppTool,
+    runGsapMotionTool,
+    killGsapMotionTool,
+    createReusableCmpTool,
+    createSymbolTool,
+    titleTool,
+    componentIconTool,
+  ];
 
-  mountAppTool(editor);
-  unMountAppTool(editor);
+  let taskIndex = 0;
+  let finished = false;
 
-  runGsapMotionTool(editor);
-  killGsapMotionTool(editor);
+  const finish = (shouldRender) => {
+    if (finished) return;
+    finished = true;
 
-  createReusableCmpTool(editor);
-  createSymbolTool(editor);
+    sle.set = originalSet;
+    delete sle.__infToolbarInitializing;
 
-  titleTool(editor);
-  componentIconTool(editor);
+    const finalTools = safe(
+      () => (sle.get("toolbar") || []).filter(Boolean),
+      baseTools,
+    );
 
-  // requestAnimationFrame(() => {
-  // });
-  renderToolbar(editor);
+    safe(() => {
+      // 🚀 SILENT WRITE: the toolbar is an editor UI property, not page
+      // content. The old (loud) write fired "component:update" on EVERY
+      // selection, and that event
+      //   - dropped the whole component rules cache, so every property input
+      //     of the style panel had to rebuild the rules of the component
+      //     again (a full subtree walk + a CSS parse per attribute),
+      //   - re-ran the notifier checks, which is what made the blue dot on
+      //     the device icon blink.
+      originalSet.call(sle, { toolbar: [...finalTools] }, { silent: true });
+    });
+
+    builtToolbars.set(sle, toolbarSignature(finalTools));
+
+    if (shouldRender && editor.getSelected() === sle) {
+      renderToolbar(editor);
+    }
+  };
+
+  const runChunk = () => {
+    if (editor.getSelected() !== sle) {
+      finish(false);
+      return;
+    }
+
+    if (taskIndex >= tasks.length) {
+      finish(true);
+      return;
+    }
+
+    const chunkSize = 3;
+
+    for (let i = 0; i < chunkSize && taskIndex < tasks.length; i += 1) {
+      const task = tasks[taskIndex];
+      taskIndex += 1;
+
+      safe(() => task(editor), undefined);
+    }
+
+    if (taskIndex < tasks.length) {
+      requestAnimationFrame(runChunk);
+    } else {
+      finish(true);
+    }
+  };
+
+  requestAnimationFrame(runChunk);
 }
+
+// export function initToolbar(editor, cmp) {
+//   const sle = cmp || editor.getSelected();
+
+//   if (!sle) {
+//     console.error(`No element selected to init toolbar`);
+//     return;
+//   }
+
+//   const moveTool = {
+//     id: "MTU0NDc=",
+//     command: "tlb-move",
+//     label: `<svg viewBox="0 0 24 24">
+//             <path fill="currentColor" d="M13,6V11H18V7.75L22.25,12L18,16.25V13H13V18H16.25L12,22.25L7.75,18H11V13H6V16.25L1.75,12L6,7.75V11H11V6H7.75L12,1.75L16.25,6H13Z"/>
+//           </svg>`,
+//     attributes: {
+//       class: "gjs-no-touch-actions",
+//       draggable: true,
+//     },
+//   };
+
+//   const props = sle.props();
+
+//   const currentToolbar = Array.isArray(sle.toolbar) ? [...sle.toolbar] : [];
+
+//   const newTools = currentToolbar
+//     .map((tool) => {
+//       if (props.draggable && tool.command == "tlb-move") return tool;
+//       if (!props.draggable && tool.command == "tlb-move") return null;
+//       return tool;
+//     })
+//     .filter(Boolean);
+
+//   if (
+//     props.draggable &&
+//     !newTools.find((tb) => tb.command == "tlb-move")
+//   ) {
+//     newTools.unshift(moveTool);
+//   }
+
+//   const originalSet = sle.set;
+
+//   const setToolbarSilently = (toolbarValue) => {
+//     try {
+//       return originalSet.call(
+//         sle,
+//         { toolbar: toolbarValue },
+//         { silent: true }
+//       );
+//     } catch (error) {
+//       return originalSet.call(sle, { toolbar: toolbarValue });
+//     }
+//   };
+
+//   // Apply base toolbar silently so the next tool helpers can read it.
+//   setToolbarSilently(newTools);
+
+//   // Temporarily patch set so every addItemInToolBarForEditor updates
+//   // the model state without triggering 8 heavy toolbar rebuilds.
+//   sle.set = function (key, value, opts) {
+//     try {
+//       if (typeof key === "string" && key === "toolbar") {
+//         return setToolbarSilently(value);
+//       }
+
+//       if (key && typeof key === "object" && "toolbar" in key) {
+//         return setToolbarSilently(key.toolbar);
+//       }
+//     } catch (error) {
+//       return originalSet.call(this, key, value, opts);
+//     }
+
+//     return originalSet.call(this, key, value, opts);
+//   };
+
+//   try {
+//     symbolCodeEditor(editor);
+
+//     mountAppTool(editor);
+//     unMountAppTool(editor);
+
+//     runGsapMotionTool(editor);
+//     killGsapMotionTool(editor);
+
+//     createReusableCmpTool(editor);
+//     createSymbolTool(editor);
+
+//     titleTool(editor);
+//     componentIconTool(editor);
+//   } finally {
+//     sle.set = originalSet;
+//   }
+
+//   let finalTools = newTools;
+
+//   try {
+//     finalTools = (sle.get("toolbar") || []).filter(Boolean);
+//   } catch (error) {
+//     finalTools = newTools;
+//   }
+
+//   // One real update at the end.
+//   try {
+//     originalSet.call(sle, { toolbar: [...finalTools] });
+//   } catch (error) {
+//     originalSet.call(sle, { toolbar: finalTools });
+//   }
+
+//   renderToolbar(editor);
+// }
+
+// export function initToolbar(editor, cmp) {
+//   const sle = cmp || editor.getSelected();
+//   if (!sle) {
+//     console.error(`No element selected to init toolbar`);
+//     return;
+//   }
+
+//   const moveTool = {
+//     id: "MTU0NDc=",
+//     command: "tlb-move",
+//     label: `<svg viewBox="0 0 24 24">
+//             <path fill="currentColor" d="M13,6V11H18V7.75L22.25,12L18,16.25V13H13V18H16.25L12,22.25L7.75,18H11V13H6V16.25L1.75,12L6,7.75V11H11V6H7.75L12,1.75L16.25,6H13Z"/>
+//           </svg>`,
+//     attributes: {
+//       class: "gjs-toolbar-item gjs-no-touch-actions",
+//       draggable: true,
+//     },
+//   };
+
+//   const props = sle.props();
+
+//   // Optimize toolbar filtering
+//   const newTools = [];
+//   const hasMoveTool = props.draggable;
+
+//   sle.toolbar.forEach((tool) => {
+//     if (tool.command === "tlb-move") {
+//       if (hasMoveTool) newTools.push(tool);
+//     } else {
+//       newTools.push(tool);
+//     }
+//   });
+
+//   if (hasMoveTool && !newTools.some((tb) => tb.command === "tlb-move")) {
+//     newTools.unshift(moveTool);
+//   }
+
+//   sle.set({ toolbar: newTools });
+
+//   // Batch tool initialization
+//   symbolCodeEditor(editor);
+//   mountAppTool(editor);
+//   unMountAppTool(editor);
+//   runGsapMotionTool(editor);
+//   killGsapMotionTool(editor);
+//   createReusableCmpTool(editor);
+//   createSymbolTool(editor);
+//   titleTool(editor);
+//   componentIconTool(editor);
+
+//   // Render toolbar
+//   renderToolbar(editor);
+// }
+
+// export function initToolbar(editor, cmp) {
+//   const sle = cmp || editor.getSelected();
+//   if (!sle) {
+//     console.error(`No element selected to init toolbar`);
+//     return;
+//   }
+//   const moveTool = {
+//     id: "MTU0NDc=",
+//     command: "tlb-move",
+//     label: `<svg viewBox="0 0 24 24">
+//             <path fill="currentColor" d="M13,6V11H18V7.75L22.25,12L18,16.25V13H13V18H16.25L12,22.25L7.75,18H11V13H6V16.25L1.75,12L6,7.75V11H11V6H7.75L12,1.75L16.25,6H13Z"/>
+//           </svg>`,
+//     attributes: {
+//       class: "gjs-no-touch-actions",
+//       draggable: true,
+//     },
+//   };
+
+//   const props = sle.props();
+//   const newTools = sle.toolbar
+//     .map((tool) => {
+//       if (props.draggable && tool.command == "tlb-move") return tool;
+//       if (!props.draggable && tool.command == "tlb-move") return null;
+
+//       return tool;
+//     })
+//     .filter(Boolean);
+
+//   if (props.draggable && !newTools.find((tb) => tb.command == "tlb-move")) {
+//     newTools.unshift(moveTool);
+//   }
+
+//   // --- NEW: ADD ICON AND TITLE AS TOOLBAR ITEMS ---
+//   // const iconTool = {
+//   //   id: "icon-toolbar-item",
+//   //   attributes: { class: "gjs-toolbar-item gjs-toolbar-title-icon" },
+//   //   label: sle.getIcon() || "", // GrapesJS natively renders this HTML
+//   //   command: "", // Empty command makes it display-only
+//   // };
+
+//   // const titleTool = {
+//   //   id: "title-toolbar-item",
+//   //   attributes: { class: "gjs-toolbar-item gjs-toolbar-title-text" },
+//   //   label: `<span style="pointer-events: none; font-weight: bold;">${sle.getName() || "Component"}</span>`,
+//   //   command: "",
+//   // };
+
+//   // const toolsAfterUpdate = newTools;
+
+//   // const toolsAfterUpdateWithNews = [iconTool, titleTool, ...toolsAfterUpdate];
+
+//   // const toolsAfterUpdateFilterd = [
+//   //   ...new Map(
+//   //     toolsAfterUpdateWithNews.map((tool) => [tool.id, tool]),
+//   //   ).values(),
+//   // ];
+
+//   // sle.set({
+//   //   toolbar: toolsAfterUpdateFilterd,
+//   // });
+
+//   sle.set({
+//     toolbar: newTools,
+//   });
+
+//   symbolCodeEditor(editor);
+
+//   mountAppTool(editor);
+//   unMountAppTool(editor);
+
+//   runGsapMotionTool(editor);
+//   killGsapMotionTool(editor);
+
+//   createReusableCmpTool(editor);
+//   createSymbolTool(editor);
+
+//   titleTool(editor);
+//   componentIconTool(editor);
+
+//   // requestAnimationFrame(() => {
+//   // });
+//   renderToolbar(editor);
+// }
+
+//==================start toolbar handler=========================
+
+//==================end toolbar handler===========================
 
 export function getCloneArray(array = []) {
   return [...array];
@@ -689,71 +1773,144 @@ export function objectToString(obj) {
 //   return suggestions;
 // }
 
-/**
- *
- * @param {Array<string | object>} array - Array of strings or objects to search through
- * @param {string} query - Search query
- * @param {boolean} ignoreLastSpace - If true, ignore suggestions when query ends with a space
- * @param {string|string[]} [targetKeys] - Optional keys to search in if array contains objects
- * @returns {Array<string | object>} - Filtered and sorted suggestions
- */
+// /**
+//  *
+//  * @param {Array<string | object>} array - Array of strings or objects to search through
+//  * @param {string} query - Search query
+//  * @param {boolean} ignoreLastSpace - If true, ignore suggestions when query ends with a space
+//  * @param {string|string[]} [targetKeys] - Optional keys to search in if array contains objects
+//  * @returns {Array<string | object>} - Filtered and sorted suggestions
+//  */
+// export function advancedSearchSuggestions(
+//   array,
+//   query = "",
+//   ignoreLastSpace,
+//   targetKeys = null,
+// ) {
+//   if (!query) return array; // Return full array if no query
+//   if (ignoreLastSpace && query.endsWith(" ")) return []; // Bail if ignoring trailing space
+//   console.log("query : ", query);
+
+//   const lowerQuery = query.toLowerCase();
+
+//   // Score a single item based on query
+//   function score(value) {
+//     const lowerValue = value.toLowerCase();
+//     let queryIndex = 0;
+//     let score = 0;
+
+//     for (let i = 0; i < lowerValue.length; i++) {
+//       if (lowerValue[i] === lowerQuery[queryIndex]) {
+//         score += 10; // Match bonus
+//         if (i === 0 || lowerValue[i - 1] === "_") {
+//           score += 5; // Start or separator bonus
+//         }
+//         queryIndex++;
+//         if (queryIndex >= lowerQuery.length) break;
+//       } else {
+//         score -= 1; // Mismatch penalty
+//       }
+//     }
+
+//     return queryIndex === lowerQuery.length ? score : -Infinity; // Must fully match query
+//   }
+
+//   // Handle both strings and objects
+//   const scoredItems = array.map((item) => {
+//     if (typeof item === "string") {
+//       // String case: score directly
+//       return { item, score: score(item) };
+//     } else if (typeof item === "object" && targetKeys) {
+//       // Object case: score based on targetKeys
+//       const keys = Array.isArray(targetKeys) ? targetKeys : [targetKeys];
+//       const scores = keys
+//         .filter((key) => item[key] && typeof item[key] === "string") // Only valid string keys
+//         .map((key) => score(item[key]));
+//       const maxScore = Math.max(...scores, -Infinity); // Best score across keys
+//       return { item, score: maxScore };
+//     }
+//     return { item, score: -Infinity }; // Invalid item type or no keys
+//   });
+
+//   const suggestions = scoredItems
+//     .filter(({ score }) => score > -Infinity) // Keep matches
+//     .sort((a, b) => b.score - a.score) // Sort by score
+//     .map(({ item }) => item); // Extract items
+
+//   return suggestions.length ? suggestions : array; // Return array if no matches
+// }
+
+const fuseCache = new WeakMap();
+
 export function advancedSearchSuggestions(
   array,
   query = "",
   ignoreLastSpace,
   targetKeys = null,
 ) {
-  if (!query) return array; // Return full array if no query
-  if (ignoreLastSpace && query.endsWith(" ")) return []; // Bail if ignoring trailing space
-  console.log("query : ", query);
+  if (!query) return array;
+  if (ignoreLastSpace && query.endsWith(" ")) return [];
 
   const lowerQuery = query.toLowerCase();
+  const queryLen = lowerQuery.length;
+  const results = [];
 
-  // Score a single item based on query
-  function score(value) {
-    const lowerValue = value.toLowerCase();
-    let queryIndex = 0;
-    let score = 0;
+  // V8 Optimization: Standard for-loop is faster than .map/.filter for large arrays
+  for (let i = 0; i < array.length; i++) {
+    const item = array[i];
+    let values = [];
 
-    for (let i = 0; i < lowerValue.length; i++) {
-      if (lowerValue[i] === lowerQuery[queryIndex]) {
-        score += 10; // Match bonus
-        if (i === 0 || lowerValue[i - 1] === "_") {
-          score += 5; // Start or separator bonus
-        }
-        queryIndex++;
-        if (queryIndex >= lowerQuery.length) break;
-      } else {
-        score -= 1; // Mismatch penalty
+    if (typeof item === "string") {
+      values.push(item);
+    } else if (typeof item === "object" && item !== null && targetKeys) {
+      const keys = Array.isArray(targetKeys) ? targetKeys : [targetKeys];
+      for (let k = 0; k < keys.length; k++) {
+        const val = item[keys[k]];
+        if (typeof val === "string") values.push(val);
       }
     }
 
-    return queryIndex === lowerQuery.length ? score : -Infinity; // Must fully match query
+    let bestScore = -Infinity;
+
+    for (let v = 0; v < values.length; v++) {
+      const lowerValue = values[v].toLowerCase();
+      let qIdx = 0;
+      let score = 0;
+
+      for (let j = 0; j < lowerValue.length; j++) {
+        if (lowerValue[j] === lowerQuery[qIdx]) {
+          score += 10; // Match bonus
+          // ✅ CRITICAL FIX: Added Hyphen (-) bonus!
+          // Your original code only checked for underscores (_).
+          // "gap-2" has a hyphen, so "2" wasn't getting the separator bonus!
+          if (
+            j === 0 ||
+            lowerValue[j - 1] === "_" ||
+            lowerValue[j - 1] === "-"
+          ) {
+            score += 5;
+          }
+          qIdx++;
+          if (qIdx >= queryLen) break;
+        } else {
+          score -= 1; // Mismatch penalty
+        }
+      }
+
+      if (qIdx === queryLen && score > bestScore) {
+        bestScore = score;
+      }
+    }
+
+    if (bestScore > -Infinity) {
+      results.push({ item, score: bestScore });
+    }
   }
 
-  // Handle both strings and objects
-  const scoredItems = array.map((item) => {
-    if (typeof item === "string") {
-      // String case: score directly
-      return { item, score: score(item) };
-    } else if (typeof item === "object" && targetKeys) {
-      // Object case: score based on targetKeys
-      const keys = Array.isArray(targetKeys) ? targetKeys : [targetKeys];
-      const scores = keys
-        .filter((key) => item[key] && typeof item[key] === "string") // Only valid string keys
-        .map((key) => score(item[key]));
-      const maxScore = Math.max(...scores, -Infinity); // Best score across keys
-      return { item, score: maxScore };
-    }
-    return { item, score: -Infinity }; // Invalid item type or no keys
-  });
+  if (results.length === 0) return array;
 
-  const suggestions = scoredItems
-    .filter(({ score }) => score > -Infinity) // Keep matches
-    .sort((a, b) => b.score - a.score) // Sort by score
-    .map(({ item }) => item); // Extract items
-
-  return suggestions.length ? suggestions : array; // Return array if no matches
+  results.sort((a, b) => b.score - a.score);
+  return results.map((r) => r.item);
 }
 
 /**
@@ -792,17 +1949,30 @@ export function getCurrentMediaDevice(editor) {
  * @param {import('grapesjs').Editor} editor
  * @returns
  */
+// `reorderCss` re-serializes, minifies, re-parses and resets the whole
+// CssComposer. It is also called on every device switch, even though
+// switching a device does not change the CSS. Remember the last input and
+// skip the expensive work when the stylesheet did not change. This removes
+// the big synchronous hitch on device switches (and while the CSS is being
+// re-serialized/parsed the click/hover/outline cannot paint).
+let __lastReorderCssKey = null;
+
 export function reorderCss(editor, _css = "", restructure = false) {
   const css = editor.CssComposer;
+  const sourceCss =
+    _css ||
+    editor.getCss({
+      avoidProtected: true,
+      keepUnusedStyles: true,
+    });
+
+  const cacheKey = `${restructure ? 1 : 0}|${sourceCss}`;
+  if (cacheKey === __lastReorderCssKey) return;
+  __lastReorderCssKey = cacheKey;
+
   const cssCode = minify(
     `
-        ${
-          _css ||
-          editor.getCss({
-            avoidProtected: true,
-            keepUnusedStyles: true,
-          })
-        }
+        ${sourceCss}
           `,
     { restructure },
   ).css;
@@ -812,7 +1982,6 @@ export function reorderCss(editor, _css = "", restructure = false) {
   const unique = [];
   // const rulesCp = css.getAll().toArray();
 
-  console.log(rules, "rulesCp");
   for (const item of rules) {
     const key = JSON.stringify(item); // unique signature
 
@@ -922,90 +2091,90 @@ export function extractRulesBySelector(cssText, selector) {
   return matches.map((rule) => rule.trim());
 }
 
-export function extractRulesByIdWithDetails(cssText, selector) {
-  // Escape the selector for use in a regex
-  const escapedSelector = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// export function extractRulesByIdWithDetails(cssText, selector) {
+//   // Escape the selector for use in a regex
+//   const escapedSelector = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-  // Regex to match rules containing the ID selector or attribute selector with optional states
-  const selectorRegex = new RegExp(
-    `(${escapedSelector}|\\[${escapedSelector}\\s*=\\s*"[^"]*"\\])` +
-      `(:{1,2}[a-zA-Z-]+)*\\s*{[^{}]*}`,
-    "g",
-  );
+//   // Regex to match rules containing the ID selector or attribute selector with optional states
+//   const selectorRegex = new RegExp(
+//     `(${escapedSelector}|\\[${escapedSelector}\\s*=\\s*"[^"]*"\\])` +
+//       `(:{1,2}[a-zA-Z-]+)*\\s*{[^{}]*}`,
+//     "g",
+//   );
 
-  const atRuleRegex =
-    /@(media|supports|keyframes|font-face|import|page|namespace|charset|document|viewport|counter-style|property)\s*([^{]*)/gi;
+//   const atRuleRegex =
+//     /@(media|supports|keyframes|font-face|import|page|namespace|charset|document|viewport|counter-style|property)\s*([^{]*)/gi;
 
-  const details = [];
+//   const details = [];
 
-  let match;
-  while ((match = selectorRegex.exec(cssText)) !== null) {
-    const rule = match[0];
-    const ruleStart = match.index;
+//   let match;
+//   while ((match = selectorRegex.exec(cssText)) !== null) {
+//     const rule = match[0];
+//     const ruleStart = match.index;
 
-    // Extract states (e.g., :hover, ::before)
-    const stateMatches = rule.match(
-      new RegExp(
-        `(${escapedSelector}|\\[${escapedSelector}\\s*=\\s*"[^"]*"\\])` +
-          `((:{1,2}[a-zA-Z-]+)+)`,
-      ),
-    );
-    const states = stateMatches ? stateMatches[2] : null;
+//     // Extract states (e.g., :hover, ::before)
+//     const stateMatches = rule.match(
+//       new RegExp(
+//         `(${escapedSelector}|\\[${escapedSelector}\\s*=\\s*"[^"]*"\\])` +
+//           `((:{1,2}[a-zA-Z-]+)+)`,
+//       ),
+//     );
+//     const states = stateMatches ? stateMatches[2] : null;
 
-    // Create states as an array
-    const statesAsArray = states ? states.match(/:{1,2}[a-zA-Z-]+/g) : [];
+//     // Create states as an array
+//     const statesAsArray = states ? states.match(/:{1,2}[a-zA-Z-]+/g) : [];
 
-    // Look backwards to find the nearest @rule before this rule
-    const beforeText = cssText.substring(0, ruleStart);
-    let atRuleMatch;
-    let atRuleType = null;
-    let atRuleParams = null;
+//     // Look backwards to find the nearest @rule before this rule
+//     const beforeText = cssText.substring(0, ruleStart);
+//     let atRuleMatch;
+//     let atRuleType = null;
+//     let atRuleParams = null;
 
-    while ((atRuleMatch = atRuleRegex.exec(beforeText)) !== null) {
-      atRuleType = atRuleMatch[1];
-      atRuleParams = atRuleMatch[2]?.trim();
-    }
+//     while ((atRuleMatch = atRuleRegex.exec(beforeText)) !== null) {
+//       atRuleType = atRuleMatch[1];
+//       atRuleParams = atRuleMatch[2]?.trim();
+//     }
 
-    const styles = {};
-    const matching = rule
-      .trim()
-      .split(/\n|\n+|\s|\s+/gi)
-      .join("")
-      .match(/\{.+\}/gi)
-      .join("")
-      .replaceAll(/\{|\}/gi, "")
-      .split(";")
-      .filter((mt) => mt)
-      .map((style) => {
-        return style.split(":").filter((st) => st);
-      })
-      .forEach(([key, value]) => {
-        styles[key] = value;
-      });
-    matching;
+//     const styles = {};
+//     const matching = rule
+//       .trim()
+//       .split(/\n|\n+|\s|\s+/gi)
+//       .join("")
+//       .match(/\{.+\}/gi)
+//       .join("")
+//       .replaceAll(/\{|\}/gi, "")
+//       .split(";")
+//       .filter((mt) => mt)
+//       .map((style) => {
+//         return style.split(":").filter((st) => st);
+//       })
+//       .forEach(([key, value]) => {
+//         styles[key] = value;
+//       });
+//     matching;
 
-    const fullRule = atRuleType
-      ? css`
-          @${atRuleType} ${atRuleParams} {
-            ${rule}
-          }
-        `
-      : null;
+//     const fullRule = atRuleType
+//       ? css`
+//           @${atRuleType} ${atRuleParams} {
+//             ${rule}
+//           }
+//         `
+//       : null;
 
-    details.push({
-      id: uniqueID() + random(10),
-      rule: rule.trim(),
-      fullRule,
-      styles: styles,
-      states: states || null,
-      statesAsArray,
-      atRuleType: atRuleType || null,
-      atRuleParams: atRuleParams || null,
-    });
-  }
+//     details.push({
+//       id: uniqueID() + random(10),
+//       rule: rule.trim(),
+//       fullRule,
+//       styles: styles,
+//       states: states || null,
+//       statesAsArray,
+//       atRuleType: atRuleType || null,
+//       atRuleParams: atRuleParams || null,
+//     });
+//   }
 
-  return details;
-}
+//   return details;
+// }
 
 export function generateBeautifulHexColor(includeOpacity = false, opacity = 1) {
   // Ensure opacity is between 0 and 1
@@ -1768,6 +2937,9 @@ export function initSymbol(id, editor) {
 
       //   handler();
       // });
+
+      window.propsTimeout && clearTimeout(window.propsTimeout);
+      window.propsTimeout = null;
     }, 10);
   };
 
@@ -2126,13 +3298,36 @@ export function defineTraits(traits) {
   return traits;
 }
 
-export function defineFontFace({ family, url }) {
-  return css`
-    @font-face {
-      font-family: "${family}";
-      src: ${url};
-    }
-  `;
+export function defineFontFace({
+  family,
+  url,
+  weight,
+  style,
+  display = "swap",
+}) {
+  const escapeCssString = (value = "") =>
+    String(value)
+      .replace(/\\/g, "\\\\")
+      .replace(/"/g, '\\"')
+      .replace(/\r/g, "\\A ")
+      .replace(/\n/g, "\\A ");
+
+  const families = Array.isArray(family) ? family : [family];
+  return families
+    .map((name) => {
+      if (!name) return "";
+      return css`
+        @font-face {
+          font-family: "${escapeCssString(name)}";
+          src: ${url};
+          font-display: ${display};
+          ${weight ? `font-weight: ${weight};` : ""}
+          ${style ? `font-style: ${style};` : ""}
+        }
+      `;
+    })
+    .filter(Boolean)
+    .join("\n");
 }
 
 export function createFileURL(fileName = "", specificFolder) {
@@ -2276,6 +3471,9 @@ export async function getImgAsBlob(el, mimeType = "image/webp", options = {}) {
           // windowHeight: 300,
           // width:300,
           // height: 300,
+          // allowTaint: true,
+          // imageSmoothing:true,
+          // iframeContainer
         })
       ).toBlob(
         (blob) => {
@@ -2470,11 +3668,6 @@ export function getGsapCssProperties() {
  */
 export async function restartGSAPMotions(editor) {
   const currentGsapStateAnimation = Boolean(parse(editor.gsapRunning));
-  console.log(
-    "parsed anim state : ",
-    currentGsapStateAnimation,
-    editor.gsapRunning,
-  );
 
   if (!currentGsapStateAnimation) return;
   const projectData = await getProjectData();
@@ -2494,30 +3687,572 @@ export function toggleFastPreview(editor) {
   }
 }
 
-// Example usage
-// Example usage
+/**
+ * Extract detailed CSS rules matching a selector from an already-parsed CSS AST.
+ *
+ * @param {object} ast
+ * @param {string} selector
+ * @returns {Array}
+ */
+function extractRulesFromAst(ast, selector) {
+  const details = [];
+
+  let target;
+
+  try {
+    const selectorAst = csstree.parse(selector, {
+      context: "selector",
+    });
+
+    csstree.walk(selectorAst, (node) => {
+      if (
+        !target &&
+        ["ClassSelector", "IdSelector", "AttributeSelector"].includes(node.type)
+      ) {
+        target = node;
+      }
+    });
+  } catch {
+    return details;
+  }
+
+  if (!target) return details;
+
+  function getAttributeName(node) {
+    return typeof node.name === "string"
+      ? node.name
+      : (node.name?.name ?? node.name?.value);
+  }
+
+  function getAttributeValue(node) {
+    if (!node.value) return null;
+
+    return typeof node.value === "string" ? node.value : node.value.value;
+  }
+
+  function matchesTarget(node) {
+    if (target.type === "ClassSelector") {
+      return node.type === "ClassSelector" && node.name === target.name;
+    }
+
+    if (target.type === "IdSelector") {
+      return node.type === "IdSelector" && node.name === target.name;
+    }
+
+    if (target.type === "AttributeSelector") {
+      if (
+        node.type !== "AttributeSelector" ||
+        getAttributeName(node) !== getAttributeName(target)
+      ) {
+        return false;
+      }
+
+      // [attribute]
+      if (!target.matcher) return true;
+
+      if (!node.matcher) return false;
+
+      const expected = getAttributeValue(target);
+      const actual = getAttributeValue(node);
+
+      if (expected == null || actual == null) return false;
+
+      const insensitive = target.flags?.toLowerCase() === "i";
+
+      const a = insensitive ? actual.toLowerCase() : actual;
+      const b = insensitive ? expected.toLowerCase() : expected;
+
+      switch (target.matcher) {
+        case "=":
+          return a === b;
+        case "~=":
+          return a.split(/\s+/).includes(b);
+        case "|=":
+          return a === b || a.startsWith(`${b}-`);
+        case "^=":
+          return a.startsWith(b);
+        case "$=":
+          return a.endsWith(b);
+        case "*=":
+          return a.includes(b);
+        default:
+          return false;
+      }
+    }
+
+    return false;
+  }
+
+  function getMatchingSelector(ruleNode) {
+    let matchingSelector = null;
+
+    ruleNode.prelude.children.forEach((selectorNode) => {
+      if (matchingSelector) return;
+
+      let matched = false;
+
+      csstree.walk(selectorNode, (node) => {
+        if (!matched && matchesTarget(node)) {
+          matched = true;
+        }
+      });
+
+      if (matched) {
+        matchingSelector = selectorNode;
+      }
+    });
+
+    return matchingSelector;
+  }
+
+  function getStyles(ruleNode) {
+    const styles = {};
+
+    ruleNode.block.children.forEach((node) => {
+      if (node.type !== "Declaration") return;
+
+      const value = csstree.generate(node.value);
+
+      styles[node.property] = node.important ? `${value} !important` : value;
+    });
+
+    return styles;
+  }
+
+  function getStates(selectorNode) {
+    const states = [];
+
+    csstree.walk(selectorNode, (node) => {
+      if (node.type === "PseudoClassSelector") {
+        states.push(`:${node.name}`);
+      } else if (node.type === "PseudoElementSelector") {
+        states.push(`::${node.name}`);
+      }
+    });
+
+    return states;
+  }
+
+  function buildFullRule(ruleNode, atRules) {
+    if (!atRules.length) return null;
+
+    let output = csstree.generate(ruleNode);
+
+    for (let i = atRules.length - 1; i >= 0; i--) {
+      const atRule = atRules[i];
+
+      const params = atRule.prelude
+        ? ` ${csstree.generate(atRule.prelude)}`
+        : "";
+
+      output = `@${atRule.name}${params} {\n${output}\n}`;
+    }
+
+    return output;
+  }
+
+  function walkRules(list, atRules = []) {
+    if (!list) return;
+
+    list.forEach((node) => {
+      if (node.type === "Rule") {
+        const matchingSelector = getMatchingSelector(node);
+
+        if (!matchingSelector) return;
+
+        const statesAsArray = getStates(matchingSelector);
+        const states = statesAsArray.length ? statesAsArray.join("") : null;
+
+        const nearestAtRule = atRules.at(-1);
+
+        details.push({
+          id: uniqueID() + random(10),
+          rule: csstree.generate(node).trim(),
+          fullRule: buildFullRule(node, atRules),
+          styles: getStyles(node),
+          states,
+          statesAsArray,
+          atRuleType: nearestAtRule?.name || null,
+          atRuleParams: nearestAtRule?.prelude
+            ? csstree.generate(nearestAtRule.prelude).trim()
+            : null,
+        });
+
+        return;
+      }
+
+      if (node.type === "Atrule" && node.block?.children) {
+        walkRules(node.block.children, [...atRules, node]);
+      }
+    });
+  }
+
+  walkRules(ast.children);
+
+  return details;
+}
 
 /**
- * Extract CSS rules associated with a GrapesJS component (classes, ID, attributes), optionally recursively.
+ * Extract detailed CSS rules associated with a selector.
+ *
+ * @param {string} cssText
+ * @param {string} selector
+ * @returns {Array}
+ */
+export function extractRulesByIdWithDetails(cssText, selector) {
+  try {
+    const ast = csstree.parse(cssText);
+    return extractRulesFromAst(ast, selector);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Represents a CSS rule with its associated styles, states, and at-rule context.
+ *
+ * @typedef {Object} CSSRuleData
+ * @property {string|number} id - Unique identifier generated from `uniqueID()` and `random(10)`.
+ * @property {string} rule - Generated and trimmed CSS rule.
+ * @property {string} fullRule - Complete CSS rule, including its enclosing at-rules.
+ * @property {Object} styles - Extracted styles from the CSS rule node.
+ * @property {Object} states - States associated with the CSS rule.
+ * @property {Array} statesAsArray - States represented as an array.
+ * @property {string|null} atRuleType - Name of the nearest enclosing at-rule, or `null` if none exists.
+ * @property {string|null} atRuleParams - Generated and trimmed parameters of the nearest at-rule, or `null` if no prelude exists.
+ */
+
+/**
+ * Extract CSS rules associated with a GrapesJS component
+ * (classes, ID, attributes), optionally recursively.
  *
  * @param {{
  *   editor: import('grapesjs').Editor,
  *   cmp: import('grapesjs').Component,
  *   nested?: boolean,
- *    cssCode : string | undefined
+ *   cssCode?: string
  * }} param0
- * @returns
+ * @returns {{
+ *   rules: Array<CSSRuleData>,
+ *   stringRules: string
+ * }}
  */
-export function getComponentRules({ editor, cmp, nested = false, cssCode }) {
-  const cssText = cssCode || editor.getCss(); // Avoid repeated calls
-  const seenSelectors = new Set();
-  const resultRules = new Set();
+/**
+ * ---------------------------------------------------------------------------
+ * CSS RULE INDEX (PERFORMANCE)
+ * ---------------------------------------------------------------------------
+ * The old implementation called `extractRulesFromAst(ast, selector)` for every
+ * class / id / attribute of the component AND of every nested descendant, and
+ * each call re-walked the WHOLE stylesheet AST. On a real page (hundreds of
+ * rules, a component with dozens of descendants) that is hundreds of full AST
+ * walks PER SELECTION - it froze the editor whenever the Classes panel was
+ * open and it also ran once per style-panel property input.
+ *
+ * The index below walks the AST ONCE and buckets every rule by the class
+ * names, ids and attribute names its selectors contain, so a lookup is O(1)
+ * instead of O(rules). The OUTPUT is identical to the old implementation:
+ * same rules, same order, same `states` (taken from the FIRST selector of the
+ * rule that matches), same `styles`, same at-rule context.
+ */
+
+const getAttributeName = (node) =>
+  typeof node.name === "string"
+    ? node.name
+    : (node.name?.name ?? node.name?.value);
+
+const getAttributeValue = (node) => {
+  if (!node.value) return null;
+
+  return typeof node.value === "string" ? node.value : node.value.value;
+};
+
+const getAttributeSpec = (node) => ({
+  name: getAttributeName(node),
+  matcher: node.matcher || null,
+  value: getAttributeValue(node),
+  flags: node.flags || null,
+});
+
+/**
+ * Same comparison semantics as the old `matchesTarget` for attributes.
+ */
+const attributeMatches = (target, ruleAttribute) => {
+  if (!target.matcher) return true;
+
+  if (!ruleAttribute.matcher) return false;
+
+  const expected = target.value;
+  const actual = getAttributeValue(ruleAttribute);
+
+  if (expected == null || actual == null) return false;
+
+  const insensitive = String(target.flags || "").toLowerCase() === "i";
+
+  const a = insensitive ? String(actual).toLowerCase() : String(actual);
+  const b = insensitive ? String(expected).toLowerCase() : String(expected);
+
+  switch (target.matcher) {
+    case "=":
+      return a === b;
+    case "~=":
+      return a.split(/\s+/).includes(b);
+    case "|=":
+      return a === b || a.startsWith(`${b}-`);
+    case "^=":
+      return a.startsWith(b);
+    case "$=":
+      return a.endsWith(b);
+    case "*=":
+      return a.includes(b);
+    default:
+      return false;
+  }
+};
+
+const getRuleStyles = (ruleNode) => {
+  const styles = {};
+
+  ruleNode.block?.children?.forEach((node) => {
+    if (node.type !== "Declaration") return;
+
+    const value = csstree.generate(node.value);
+
+    styles[node.property] = node.important ? `${value} !important` : value;
+  });
+
+  return styles;
+};
+
+const getSelectorStates = (selectorNode) => {
+  const states = [];
+
+  csstree.walk(selectorNode, (node) => {
+    if (node.type === "PseudoClassSelector") {
+      states.push(`:${node.name}`);
+    } else if (node.type === "PseudoElementSelector") {
+      states.push(`::${node.name}`);
+    }
+  });
+
+  return states;
+};
+
+const buildRuleFullText = (ruleNode, atRules) => {
+  if (!atRules.length) return null;
+
+  let output = csstree.generate(ruleNode);
+
+  for (let i = atRules.length - 1; i >= 0; i--) {
+    const atRule = atRules[i];
+
+    const params = atRule.prelude ? ` ${csstree.generate(atRule.prelude)}` : "";
+
+    output = `@${atRule.name}${params} {\n${output}\n}`;
+  }
+
+  return output;
+};
+
+
+
+/**
+ * Read the target of a requested selector (`.cls`, `#id`, `[attr="value"]`).
+ */
+const getRequestedTarget = (selector) => {
+  try {
+    const selectorAst = csstree.parse(selector, { context: "selector" });
+
+    let target = null;
+
+    csstree.walk(selectorAst, (node) => {
+      if (
+        !target &&
+        ["ClassSelector", "IdSelector", "AttributeSelector"].includes(node.type)
+      ) {
+        target = node;
+      }
+    });
+
+    if (!target) return null;
+
+    if (target.type === "ClassSelector") {
+      return { type: "class", name: target.name };
+    }
+
+    if (target.type === "IdSelector") {
+      return { type: "id", name: target.name };
+    }
+
+    return { type: "attribute", ...getAttributeSpec(target) };
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Extract CSS rules associated with a GrapesJS component
+ * (classes, ID, attributes), optionally recursively.
+ *
+ * @param {{
+ *   editor: import('grapesjs').Editor,
+ *   cmp: import('grapesjs').Component,
+ *   nested?: boolean,
+ *   cssCode?: string,
+ *   index?: any
+ * }} param0
+ * @returns {{
+ *   rules: Array<CSSRuleData>,
+ *   stringRules: string
+ * }}
+ */
+export function getComponentRules({
+  editor,
+  cmp,
+  nested = false,
+  cssCode,
+  index,
+}) {
+  const cssText = cssCode ?? editor.getCss();
+
+  if (!cmp || !cssText?.trim()) {
+    return {
+      rules: [],
+      stringRules: "",
+    };
+  }
+
+  let ruleIndex = index;
+
+  if (!ruleIndex) {
+    let ast;
+
+    try {
+      ast = csstree.parse(cssText);
+    } catch {
+      return {
+        rules: [],
+        stringRules: "",
+      };
+    }
+
+    ruleIndex = buildCssRuleIndex(ast);
+  }
+
+  const resultRules = [];
   const resultStrings = new Set();
+  const seenTargets = new Set();
+  const seenRules = new Set();
 
   const stack = [cmp];
 
-  while (stack.length > 0) {
+  const collect = (records) => {
+    for (const record of records) {
+      // One entry per RULE: the first selector of that rule that matches is
+      // the one that provides the states (same as the old implementation).
+      if (seenRules.has(record.base)) continue;
+
+      seenRules.add(record.base);
+
+      const detail = {
+        id: uniqueID() + random(10),
+        rule: record.base.rule,
+        fullRule: record.base.fullRule,
+        styles: record.base.styles,
+        states: record.states,
+        statesAsArray: record.statesAsArray,
+        atRuleType: record.base.atRuleType,
+        atRuleParams: record.base.atRuleParams,
+      };
+
+      resultRules.push(detail);
+      resultStrings.add(detail.fullRule || detail.rule);
+    }
+  };
+
+  /**
+   * PERFORMANCE: the old implementation turned every class / id / attribute
+   * of every component of the subtree into a SELECTOR STRING and parsed it
+   * with css-tree (`getRequestedTarget`). On a real page that is hundreds of
+   * CSS parses for ONE selection - and the style panel asks for the rules of
+   * the selected component once per property input.
+   *
+   * The target is already known, so it is built directly and the stylesheet
+   * index is queried with it. Only names that are not valid CSS identifiers
+   * (Tailwind variants like `hover:bg-red`, attribute values with quotes)
+   * still go through the parser, so the RESULT stays exactly the same.
+   */
+  const PLAIN_NAME = /^[A-Za-z0-9_-]+$/;
+
+  const addClassRules = (name) => {
+    if (!name) return;
+
+    const key = `c:${name}`;
+    if (seenTargets.has(key)) return;
+    seenTargets.add(key);
+
+    if (PLAIN_NAME.test(name)) {
+      collect(ruleIndex.byClass.get(name) || []);
+      return;
+    }
+
+    const target = getRequestedTarget(`.${name}`);
+    if (!target || target.type !== "class") return;
+    collect(ruleIndex.byClass.get(target.name) || []);
+  };
+
+  const addIdRules = (name) => {
+    if (!name) return;
+
+    const key = `i:${name}`;
+    if (seenTargets.has(key)) return;
+    seenTargets.add(key);
+
+    if (PLAIN_NAME.test(name)) {
+      collect(ruleIndex.byId.get(name) || []);
+      return;
+    }
+
+    const target = getRequestedTarget(`#${name}`);
+    if (!target || target.type !== "id") return;
+    collect(ruleIndex.byId.get(target.name) || []);
+  };
+
+  const addAttributeRules = (name, value) => {
+    const key = `a:${name}=${value}`;
+    if (seenTargets.has(key)) return;
+    seenTargets.add(key);
+
+    const candidates = ruleIndex.byAttribute.get(name) || [];
+    if (!candidates.length) return;
+
+    // A value that can not be written as `[name="value"]` keeps the old
+    // (parsed) path, so a broken selector behaves exactly as before.
+    const isSimpleValue = typeof value !== "string" || !/["\\\]]/.test(value);
+
+    if (isSimpleValue) {
+      const target = value
+        ? { name, matcher: "=", value, flags: null }
+        : { name, matcher: null, value: null, flags: null };
+
+      collect(
+        candidates.filter((record) =>
+          attributeMatches(target, record.attribute),
+        ),
+      );
+      return;
+    }
+
+    const target = getRequestedTarget(`[${name}${value ? `="${value}"` : ""}]`);
+    if (!target || target.type !== "attribute") return;
+
+    collect(
+      candidates.filter((record) => attributeMatches(target, record.attribute)),
+    );
+  };
+
+  while (stack.length) {
     const currentCmp = stack.pop();
+
     if (!currentCmp) continue;
 
     const classes = currentCmp.getClasses?.() || [];
@@ -2526,60 +4261,161 @@ export function getComponentRules({ editor, cmp, nested = false, cssCode }) {
 
     // === CLASS RULES ===
     for (const cls of classes) {
-      const selector = `.${cls}`;
-      if (!seenSelectors.has(selector)) {
-        seenSelectors.add(selector);
-        const rulesForClass = extractRulesByIdWithDetails(cssText, selector);
-        for (const rule of rulesForClass) {
-          if (rule) {
-            resultRules.add(rule);
-            resultStrings.add(rule.fullRule || rule.rule);
-          }
-        }
-      }
+      addClassRules(cls);
     }
 
     // === ID RULES ===
     if (id) {
-      const selector = `#${id}`;
-      if (!seenSelectors.has(selector)) {
-        seenSelectors.add(selector);
-        const rulesForId = extractRulesByIdWithDetails(cssText, selector);
-        for (const rule of rulesForId) {
-          if (rule) {
-            resultRules.add(rule);
-            resultStrings.add(rule.fullRule || rule.rule);
-          }
-        }
-      }
+      addIdRules(id);
     }
 
     // === ATTRIBUTE RULES ===
     for (const [key, value] of Object.entries(attrs)) {
-      const selector = `[${key}${value ? `="${value}"` : ""}]`;
-      if (!seenSelectors.has(selector)) {
-        seenSelectors.add(selector);
-        const rulesForAttr = extractRulesByIdWithDetails(cssText, selector);
-        for (const rule of rulesForAttr) {
-          if (rule) {
-            resultRules.add(rule);
-            resultStrings.add(rule.fullRule || rule.rule);
-          }
-        }
-      }
+      addAttributeRules(key, value);
     }
 
     // === NESTED ===
-    if (nested && currentCmp.components().length) {
-      stack.push(...currentCmp.components().models);
+    if (nested) {
+      const children = currentCmp.components?.()?.models || [];
+      stack.push(...children);
     }
   }
 
   return {
-    rules: [...resultRules],
+    rules: resultRules,
     stringRules: [...resultStrings].join("\n"),
   };
 }
+
+/**
+ * Build the lookup buckets for a parsed stylesheet.
+ *
+ * @param {any} ast
+ * @returns {{byClass: Map<string, any[]>, byId: Map<string, any[]>, byAttribute: Map<string, any[]>}}
+ */
+export function buildCssRuleIndex(ast) {
+  const byClass = new Map();
+  const byId = new Map();
+  const byAttribute = new Map();
+
+  const push = (map, key, value) => {
+    const list = map.get(key);
+
+    if (list) {
+      list.push(value);
+    } else {
+      map.set(key, [value]);
+    }
+  };
+
+  const processRule = (ruleNode, atRules) => {
+    const entries = ruleNode.prelude?.children || [];
+
+    const base = {
+      rule: csstree.generate(ruleNode).trim(),
+      fullRule: buildRuleFullText(ruleNode, atRules),
+      styles: getRuleStyles(ruleNode),
+      atRuleType: atRules.at(-1)?.name || null,
+      atRuleParams: atRules.at(-1)?.prelude
+        ? csstree.generate(atRules.at(-1).prelude).trim()
+        : null,
+    };
+
+    entries.forEach((entry) => {
+      const classes = [];
+      const ids = [];
+      const attributes = [];
+
+      csstree.walk(entry, (node) => {
+        if (node.type === "ClassSelector") {
+          classes.push(node.name);
+        } else if (node.type === "IdSelector") {
+          ids.push(node.name);
+        } else if (node.type === "AttributeSelector") {
+          attributes.push(node);
+        }
+      });
+
+      const statesAsArray = getSelectorStates(entry);
+
+      const record = {
+        base,
+        states: statesAsArray.length ? statesAsArray.join("") : null,
+        statesAsArray,
+      };
+
+      classes.forEach((name) => push(byClass, name, record));
+      ids.forEach((name) => push(byId, name, record));
+      attributes.forEach((attribute) =>
+        push(byAttribute, getAttributeName(attribute), {
+          ...record,
+          attribute,
+        }),
+      );
+    });
+  };
+
+  const walk = (list, atRules = []) => {
+    if (!list) return;
+
+    list.forEach((node) => {
+      if (node.type === "Rule") {
+        processRule(node, atRules);
+        return;
+      }
+
+      if (node.type === "Atrule" && node.block?.children) {
+        walk(node.block.children, [...atRules, node]);
+      }
+    });
+  };
+
+  walk(ast?.children);
+
+  return { byClass, byId, byAttribute };
+}
+
+/**
+ * Cache the parsed stylesheet index per CSS text.
+ *
+ * `editor.getCss()` serializes the whole stylesheet (that part can not be
+ * avoided without changing the builder), but PARSING it and walking it can:
+ * the index is built once per distinct stylesheet and reused for every
+ * component, every property input and every panel refresh.
+ */
+const cssIndexCache = new Map();
+
+export function getCssRuleIndex(cssText) {
+  if (!cssText || !cssText.trim()) return null;
+
+  const cached = cssIndexCache.get(cssText);
+
+  if (cached) return cached;
+
+  let ast;
+
+  try {
+    ast = csstree.parse(cssText);
+  } catch {
+    return null;
+  }
+
+  const index = buildCssRuleIndex(ast);
+
+  cssIndexCache.set(cssText, index);
+
+  // Keep only the two most recent stylesheets.
+  while (cssIndexCache.size > 2) {
+    const oldest = cssIndexCache.keys().next().value;
+
+    if (oldest === undefined) break;
+
+    cssIndexCache.delete(oldest);
+  }
+
+  return index;
+}
+
 
 export function downloadFile({ filename, content, mimeType }) {
   const blob = new Blob([content], { type: mimeType });
@@ -2915,14 +4751,23 @@ export function getParentNode(condition = (el) => true, el = null) {
   return getParentNode(condition, el.parentNode);
 }
 
-export function exportProject() {
-  const projectId = getProjectId();
+export async function exportProject(
+  showPlanLimitDialog = () => {},
+  projectId = null,
+) {
+  const features = await checkFeaturesLimit(projectId);
+  console.log(`feature : `, features);
+  if (features.some((f) => f.reached)) {
+    showPlanLimitDialog();
+    return;
+  }
+  // const projectId = getProjectId();
 
   infinitelyWorker.postMessage({
     command: "exportProject",
     props: {
       projectSetting: getProjectSettings().projectSettings,
-      projectId,
+      projectId: getProjectId() || projectId,
     },
   });
 }
@@ -2967,6 +4812,19 @@ export function getProject() {
     //     projectId,
     //   },
     // });
+  });
+}
+
+/**
+ * Builds a static-only zip for deployment. The worker removes editor metadata
+ * before returning the archive.
+ *
+ * @returns {Promise<{file: ArrayBuffer, name: string}>}
+ */
+export function getStaticSiteZip() {
+  return callWorkerCommand(infinitelyWorker, "buildStaticSite", {
+    projectId: getProjectId(),
+    projectSetting: getProjectSettings().projectSettings,
   });
 }
 
@@ -3147,38 +5005,39 @@ export function saveProjectByWorker(props, onDone) {
  * @param {import('grapesjs').Editor} editor
  */
 export function store(props, editor) {
-  editor.Storage.store((defualtProps) => {
-    return {
-      data: {
-        ...(defualtProps?.data || {}),
-        ...(props?.data || {}),
-      },
+  // (defualtProps) => {
+  //   return {
+  //     data: {
+  //       ...(defualtProps?.data || {}),
+  //       ...(props?.data || {}),
+  //     },
 
-      files: {
-        ...(defualtProps?.files || {}),
-        ...(props?.files || {}),
-      },
+  //     files: {
+  //       ...(defualtProps?.files || {}),
+  //       ...(props?.files || {}),
+  //     },
 
-      projectSetting: {
-        ...(defualtProps?.projectSetting || {}),
-        ...(props?.projectSetting || {}),
-      },
+  //     projectSetting: {
+  //       ...(defualtProps?.projectSetting || {}),
+  //       ...(props?.projectSetting || {}),
+  //     },
 
-      tailwindcssStyle: props.tailwindcssStyle || defualtProps.tailwindcssStyle,
+  //     tailwindcssStyle: props.tailwindcssStyle || defualtProps.tailwindcssStyle,
 
-      pageName: props.pageName || defualtProps.pageName,
+  //     pageName: props.pageName || defualtProps.pageName,
 
-      updatePreviewPages:
-        props.updatePreviewPages || defualtProps.updatePreviewPages,
+  //     updatePreviewPages:
+  //       props.updatePreviewPages || defualtProps.updatePreviewPages,
 
-      editorData: {
-        ...(defualtProps?.editorData || {}),
-        ...(props?.editorData || {}),
-      },
+  //     editorData: {
+  //       ...(defualtProps?.editorData || {}),
+  //       ...(props?.editorData || {}),
+  //     },
 
-      ...(isFunction(props?.afterSave) ? { afterSave: props?.afterSave } : {}),
-    };
-  });
+  //     ...(isFunction(props?.afterSave) ? { afterSave: props?.afterSave } : {}),
+  //   };
+  // }
+  return editor.store({ ...props });
 }
 
 /**
@@ -3379,7 +5238,7 @@ export function workerCallbackMaker(
 /**
  * Source of truth: the exact object registered with the worker.
  * Adjust this import to wherever `export const wpCommands = {...}` actually lives.
- * @typedef {  typeof import('@/helpers/worker').commands  & typeof import('@/helpers/assetsWorker').commands &  typeof import('@/helpers/fetcherWorker').commands & typeof import('@/helpers/classesFinderWorker').commands & typeof import('@/helpers/keyframesGetterWorker').commands & typeof import('@/helpers/offlineInstallerWorker').commands & typeof import('@/helpers/pageBuilderWorker').commands & typeof import('@/helpers/refresherWorker').commands & typeof import('@/helpers/swRefresherWorker').commands & typeof import('@/helpers/aiWorker').commands} AllCommands
+ * @typedef {  typeof import('@/helpers/worker').commands  & typeof import('@/helpers/assetsWorker').commands &  typeof import('@/helpers/fetcherWorker').commands & typeof import('@/helpers/classesFinderWorker').commands & typeof import('@/helpers/keyframesGetterWorker').commands & typeof import('@/helpers/offlineInstallerWorker').commands & typeof import('@/helpers/pageBuilderWorker').commands & typeof import('@/helpers/refresherWorker').commands} AllCommands
  */
 
 /**
@@ -3572,6 +5431,59 @@ export function callWorkerCommand(worker, command, props, localFallback) {
 }
 
 /**
+ * Tell Electron main that a confirmed normal-project save changed OPFS files.
+ * This only refreshes the existing live-share files in place; it never creates
+ * a tunnel, rotates the URL, or throws into the save path.
+ */
+export function notifyLiveShareRefresh(projectId) {
+  if (!isNormal()) return false;
+  if (!electronApi?.isDesktop) return false;
+  if (typeof electronApi?.mcp?.shareRefresh !== "function") return false;
+
+  const id = Number(projectId ?? getProjectId()) || 0;
+  if (!id) return false;
+
+  try {
+    electronApi.mcp.shareRefresh({ id, app_type: "normal" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Copy the public MCP link without ever bringing the token into the renderer.
+ * The dedicated IPC method works even when the server is stopped; the fallback
+ * covers app windows opened before that method was added.
+ */
+export async function copyPermanentMcpLink() {
+  const mcpApi = electronApi?.mcp;
+  if (!electronApi?.isDesktop || !mcpApi) return false;
+
+  if (typeof mcpApi.copyPermanentLink === "function") {
+    try {
+      await mcpApi.copyPermanentLink();
+      return true;
+    } catch (error) {
+      const missingHandler =
+        /No handler registered|mcp:copy-permanent-link/i.test(
+          String(error?.message || error),
+        );
+      if (!missingHandler) throw error;
+      // A renderer window can pick up a new preload while the main process is
+      // still old. The existing public-copy handler already copies the exact
+      // pinned dev-domain URL with its token, so use it instead of showing an
+      // IPC error to the user.
+    }
+  }
+  if (typeof mcpApi.copyPublicLink === "function") {
+    await mcpApi.copyPublicLink();
+    return true;
+  }
+  return false;
+}
+
+/**
  * @template {keyof Commands} K
  * @param {Worker} worker
  * @param {K} command
@@ -3688,11 +5600,11 @@ export function chunk(array, size) {
 }
 
 /**
- * 
- * @param {import('grapesjs').Editor} editor 
- * @param {string[]} elements 
- * @param {number} chunkSize 
- * @returns 
+ *
+ * @param {import('grapesjs').Editor} editor
+ * @param {string[]} elements
+ * @param {number} chunkSize
+ * @returns
  */
 export const lazyLoadComponents = (editor, elements, chunkSize = 1) => {
   editor.infLoadComponents = true;
@@ -3701,7 +5613,7 @@ export const lazyLoadComponents = (editor, elements, chunkSize = 1) => {
   let cancelled = false;
 
   const nextFrame = () =>
-    new Promise(resolve => {
+    new Promise((resolve) => {
       requestAnimationFrame(() => {
         setTimeout(resolve, 0);
       });
@@ -3723,12 +5635,9 @@ export const lazyLoadComponents = (editor, elements, chunkSize = 1) => {
     while (!cancelled && index < elements.length) {
       const end = Math.min(index + chunkSize, elements.length);
 
-      editor.addComponents(
-        elements.slice(index, end),
-        {
-          avoidStore: true,
-        }
-      );
+      editor.addComponents(elements.slice(index, end), {
+        avoidStore: true,
+      });
 
       editor.clearDirtyCount();
 
@@ -3769,7 +5678,10 @@ export async function reloadEditor(editor) {
     justSendToWorker: true,
     async onSend(elements, styles) {
       editorStorageInstance.emit(InfinitelyEvents.storage.loadStart);
-      editor.trigger(InfinitelyEvents.storage.loadStart , editor.Canvas.getFrameEl().contentWindow);
+      editor.trigger(
+        InfinitelyEvents.storage.loadStart,
+        editor.Canvas.getFrameEl().contentWindow,
+      );
       const render = (index) => {
         if (index >= elements.length) {
           editor.UndoManager.start();
@@ -3804,10 +5716,13 @@ export async function reloadEditor(editor) {
 
         // const loader = lazyLoadComponents(editor, elements, 1);
 
-        editor.loadProjectData({
-          components: elements,
-          // styles
-        } , {clear:true });
+        editor.loadProjectData(
+          {
+            components: elements,
+            // styles
+          },
+          { clear: true },
+        );
         // editor.Css.addRules(styles)
         // Get the CSS Composer
       }
@@ -3833,7 +5748,6 @@ export async function reloadEditor(editor) {
       editor.infLoading = false;
       editorStorageInstance.emit(InfinitelyEvents.storage.loadEnd);
       editor.trigger(InfinitelyEvents.storage.loadEnd);
-
     },
   });
   // workerCallbackMaker(infinitelyWorker , 'project-loaded' , (props)=>{
@@ -4012,6 +5926,19 @@ export function getWpRestBase() {
   return localStorage.getItem(wp_rest_base_edite);
 }
 
+/**
+ *
+ * @returns {import("@/helpers/types").WpProject['wp_meta']}
+ */
+export function getWpMetaConfig() {
+  try {
+    return JSON.parse(localStorage.getItem(wp_meta));
+  } catch (error) {
+    console.error(error);
+    return {};
+  }
+}
+
 // /**
 //  *
 //  * @param {import("grapesjs").Component} wrapper
@@ -4035,6 +5962,27 @@ export function getWpRestBase() {
 
 //   return newArr;
 // }
+
+export function decodeAttributes(obj = {}) {
+  return Object.fromEntries(
+    Object.entries(obj).map(([key, value]) => {
+      return [key, decode(value, { isAttributeValue: true })];
+    }),
+  );
+}
+
+export function encodeAttributes(obj = {}) {
+  return Object.fromEntries(
+    Object.entries(obj).map(([key, value]) => {
+      return [
+        key,
+        escapeHtmlAttribute(decodeObjectHtmlEntities(value), {
+          useNamedReferences: true,
+        }),
+      ];
+    }),
+  );
+}
 
 /**
  *
@@ -4067,6 +6015,7 @@ export function gjsComponentsToJSON(wrapper, keepWrapper = false) {
 
   const result = components.map((cmp) => {
     const jsonCmp = JSON.parse(JSON.stringify(cmp));
+    jsonCmp.attributes = jsonCmp.attributes || {};
 
     if (cmp.get("type") !== "textnode") {
       jsonCmp.tagName = cmp.tagName;
@@ -4086,9 +6035,9 @@ export function gjsComponentsToJSON(wrapper, keepWrapper = false) {
 }
 
 export function reloadInfinitely() {
-  if (window.electron?.isDesktop) {
+  if (electronApi?.isDesktop) {
     // Call the function exposed by your preload script
-    window.electron.reloadApp();
+    electronApi.reloadApp();
   } else {
     // Fallback for web browser
     window.location.reload();
@@ -4153,13 +6102,26 @@ export function setWpPostConfig({ rest_base, type, post_id, post }) {
  * @param {boolean} setMode
  */
 export function setTokensQueryVars(params, setMode = false) {
+  /** @type {import("@/helpers/types").WpTokenVars} */
   const old = localStorage.getItem(wp_token_vars) || "[]";
+
   const vars = JSON.parse(old);
-  if (setMode) {
-    localStorage.setItem(wp_token_vars, JSON.stringify(params));
-  } else {
-    localStorage.setItem(wp_token_vars, JSON.stringify([...vars, ...params]));
+
+  /** @type {import("@/helpers/types").WpTokenVars} */
+  const valueWillSet = setMode ? params : [...vars, ...params];
+
+  for (const varValue of valueWillSet) {
+    const keys = Object.keys(valueWillSet);
+
+    if (
+      (varValue.query_id || varValue.pagination_query_id || varValue.ssr_url) &&
+      keys.includes("source")
+    ) {
+      delete varValue.source;
+    }
   }
+
+  localStorage.setItem(wp_token_vars, JSON.stringify(valueWillSet));
 }
 
 /**
@@ -4167,7 +6129,15 @@ export function setTokensQueryVars(params, setMode = false) {
  * @returns {import("@/helpers/types").WpTokenVars}
  */
 export function getTokensQueryVars() {
-  return JSON.parse(localStorage.getItem(wp_token_vars) || "[]");
+  const varsToknes = JSON.parse(localStorage.getItem(wp_token_vars) || "[]");
+  if (isArray(varsToknes)) {
+    for (const varToken of varsToknes) {
+      if (isPlainObject(varToken)) {
+        varToken._inf_query_id_to_chagne = uniqueId(`${uniqueID()}-`);
+      }
+    }
+  }
+  return varsToknes;
 }
 
 export function getTokensQueryVar(key, value) {
@@ -4196,17 +6166,6 @@ export function addAIProviderAPIKey({ provider, api_key }) {
   localStorage.setItem(`${provider}-${getProjectId()}`, api_key);
 }
 
-/**
- *
- * @param {{
- * provider : import("@/helpers/types").LLMProvider
- * }} param0
- * @returns
- */
-export function getAIProviderAPIKey({ provider }) {
-  return localStorage.getItem(`${provider}-${getProjectId()}`);
-}
-
 export function extractText(input) {
   if (typeof input === "string") {
     // If content may contain HTML and you are in the browser
@@ -4233,83 +6192,6 @@ export function detectDir(content, fallback = "ltr") {
   }
 
   return RTL_SCRIPTS.test(firstLetter) ? "rtl" : "ltr";
-}
-
-export async function createLLM({
-  chat = /** @type {import("@/helpers/types").Chat} */ (null),
-  modelVal,
-  think,
-  attachments,
-  previousMessages,
-  editedComponentContent = "",
-}) {
-  const projectData = await getProjectData();
-
-  const { id: llm_id, hasAttachments } = await callWorkerCommand(
-    AIWorker,
-    "createLLM",
-    {
-      id: chat.llm_id,
-      api_key: getAIProviderAPIKey({ provider: chat.provider }),
-      max_tokens: projectData?.aiSettings?.max_tokens || 5000,
-      provider: chat.provider || projectData?.aiSettings?.defaultProvider,
-      model: modelVal,
-      think: think,
-      attachments: attachments,
-      messages: previousMessages,
-      projectId: projectData.id,
-      currentPageName: localStorage.getItem(current_page_id),
-      wpPageConfig: getWpPageConfig(),
-      mode: chat.mode,
-      max_output_tokens: chat?.model?.max_output_tokens,
-      editedComponentContent,
-    },
-  );
-
-  return { id: llm_id, hasAttachments };
-}
-
-export async function LLMChat({ message, systemPropmpt, id, attachments }) {
-  const updatedMessages = await callWorkerCommand(AIWorker, "llmChat", {
-    id,
-    message,
-    systemPropmpt,
-    attachments,
-  });
-
-  return updatedMessages;
-}
-
-export async function chatWithLLM({
-  chat = /** @type {import("@/helpers/types").Chat} */ (null),
-  modelVal,
-  think,
-  attachments,
-  previousMessages,
-  message,
-  systemPropmpt,
-  editedComponentContent = "",
-}) {
-  const { id: llm_id, hasAttachments } = await createLLM({
-    chat,
-    modelVal,
-    think,
-    attachments,
-    previousMessages,
-    editedComponentContent,
-  });
-
-  const updatedMessages = await LLMChat({
-    message,
-    systemPropmpt,
-    id: llm_id,
-    attachments,
-  });
-
-  return {
-    llm_id,
-    updatedMessages,
-  };
 }
 
 export function safeParseLLMResponse(text) {
@@ -4512,4 +6394,41 @@ function repairAndParseJSON(broken) {
 
   // Try parsing — if still fails, throw so caller knows
   return JSON.parse(s);
+}
+
+export function generateCssPropDirection(cssProp, name) {
+  const dirs = ["top", "right", "bottom", "left"];
+  return {
+    ...Object.fromEntries(
+      dirs.map((dir) => [dir, `${cssProp}-${dir}-${name}`]),
+    ),
+    all: `${cssProp}-${name}`,
+  };
+}
+
+export function stringifyArrayValues(array) {
+  if (!Array.isArray(array)) {
+    throw new Error("Input must be an array.");
+  }
+
+  return array.map((item) => {
+    if (isString(item)) return item;
+    return JSON.stringify(item);
+  });
+}
+
+/**
+ *
+ * @param {import('grapesjs').Editor} editor
+ */
+export function getTailwindcssStyles(editor) {
+  const { projectSettings } = getProjectSettings();
+  if (projectSettings?.enable_tailwind) {
+    const tailwindStyle = [
+      ...editor.Canvas.getDocument().head.querySelectorAll("style"),
+    ].find((style) =>
+      style.innerHTML.includes("MIT License | https://tailwindcss.com"),
+    );
+    return tailwindStyle?.innerHTML || "";
+  }
 }

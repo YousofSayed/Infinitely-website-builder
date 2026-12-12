@@ -45,6 +45,11 @@ export const DynamicTemplatesManager = () => {
   const projectId = +localStorage.getItem(current_project_id);
   const [dynamicsTemplates, setDynamicsTemplates] =
     useState(dynamicTemplatesType);
+  const mcpTemplateId = (key) =>
+    String(key || "current")
+      .replace(/[^A-Za-z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 80) || "current";
   useLiveQuery(async () => {
     const projectData = await getProjectData();
     // Object.keys(projectData.dynamicTemplates).forEach((key) => {
@@ -217,6 +222,7 @@ export const DynamicTemplatesManager = () => {
     <main className="flex flex-col gap-2 ">
       <header className="w-full p-2 rounded-lg bg-surface-tertiary flex gap-2 items-center">
         <Input
+          data-mcp-control="dynamicTemplatesManager.search"
           placeholder="Search..."
           onInput={(ev) => {
             search(ev.target.value);
@@ -225,6 +231,7 @@ export const DynamicTemplatesManager = () => {
         />
 
         <Button
+          data-mcp-control="dynamicTemplatesManager.deleteAll"
           onClick={(ev) => {
             deleteDynamicTemplate("", true);
           }}
@@ -234,6 +241,7 @@ export const DynamicTemplatesManager = () => {
         </Button>
 
         <Button
+          data-mcp-control="dynamicTemplatesManager.import"
           onClick={(ev) => {
             fileInput.current.click();
           }}
@@ -243,6 +251,7 @@ export const DynamicTemplatesManager = () => {
         </Button>
 
         <Button
+          data-mcp-control="dynamicTemplatesManager.exportAll"
           onClick={() => {
             exportDTemplate("", true);
           }}
@@ -251,6 +260,7 @@ export const DynamicTemplatesManager = () => {
           Download All
         </Button>
         <input
+          data-mcp-control="dynamicTemplatesManager.importInput"
           type="file"
           hidden
           multiple
@@ -298,6 +308,7 @@ export const DynamicTemplatesManager = () => {
                   </section>
                   <ul className="w-full flex gap-2 items-end justify-end self-stretch">
                     <Li
+                      data-mcp-control={`dynamicTemplatesManager.item.${mcpTemplateId(dm)}.edit`}
                       className="bg-surface-secondary"
                       title="Edite Dynamic Template"
                       onClick={() => {
@@ -307,6 +318,7 @@ export const DynamicTemplatesManager = () => {
                       {Icons.edite({ width: 25, fill: "#e2e8f0" })}
                     </Li>
                     <Li
+                      data-mcp-control={`dynamicTemplatesManager.item.${mcpTemplateId(dm)}.delete`}
                       className="bg-surface-secondary"
                       title="Delete Dynamic Template"
                       onClick={() => {
@@ -316,6 +328,7 @@ export const DynamicTemplatesManager = () => {
                       {Icons.trash("#e2e8f0")}
                     </Li>
                     <Li
+                      data-mcp-control={`dynamicTemplatesManager.item.${mcpTemplateId(dm)}.export`}
                       className="bg-surface-secondary"
                       onClick={() => {
                         exportDTemplate(dm);

@@ -19,6 +19,7 @@ export const useShortcuts = () => {
       if (editor.infLoading) {
         toast.warn(
           <ToastMsgInfo msg={`Please wait while the editor is loading 😀`} />,
+          { toastId: "infinitely-editor-loading-shortcut" },
         );
         return;
       }

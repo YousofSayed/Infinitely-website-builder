@@ -9,6 +9,7 @@ export const open_pages_manager_modal = `open:pages-manager`;
 export const open_files_manager_modal = `open:files-manager`;
 export const open_custom_font_installer_modal = `open:custom-font-installer`
 export const open_settings_modal = `open:settings:modal`;
+export const open_deploy_modal = `open:deploy:modal`;
 export const open_page_helmet_modal = `open:page-helmet:modal`;
 export const open_code_manager_modal = `open:code-manager:modal`;
 export const open_symbols_and_templates_manager_modal = `open:symbols-and-templates-manager:modal`;

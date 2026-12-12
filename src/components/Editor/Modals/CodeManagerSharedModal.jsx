@@ -4,6 +4,8 @@ import { reloadRequiredInstance } from "@/constants/InfinitelyInstances";
 import { current_page_id, current_project_id } from "@/constants/shared";
 import {
   defineRoot,
+  escapeHtmlAttribute,
+  fixHTML,
   getStringSizeBytes,
   mediaSlugToFileName,
   normalizeComponentsTree,
@@ -23,6 +25,7 @@ import {
   isNormal,
   emitChange,
   callWorkerCommand,
+  encodeAttributes,
 } from "@/helpers/functions";
 import { infinitelyWorker } from "@/helpers/infinitelyWorker";
 import { opfs } from "@/helpers/initOpfs";
@@ -36,12 +39,14 @@ import { ToastMsgInfo } from "@/components/Editor/Protos/ToastMsgInfo";
 import { useEditorMaybe } from "@grapesjs/react";
 import { css_beautify, html_beautify, js_beautify } from "js-beautify";
 import { isPlainObject, uniqueId } from "lodash";
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useCallback } from "react";
 import { toast } from "react-toastify";
 import { useWordpress } from "@/hooks/useWordpress";
 import { useNormal } from "@/hooks/useNormal";
 import { Wordpress } from "@/components/Protos/wordpress/Wordpress";
 import { db } from "@/helpers/db";
+import { decode, encode } from "he";
+import { DomUtils, parseDocument } from "htmlparser2";
 
 export const CodeManagerSharedModal = () => {
   const timeoutRef = useRef(null);
@@ -75,12 +80,43 @@ export const CodeManagerSharedModal = () => {
     globalJs: false,
   });
 
+  // MCP save hooks mutate these refs synchronously so the modal's own save
+  // function sees the current Monaco value without waiting for React state.
+  const filesDataRef = useRef(filesData);
+  const changedRef = useRef(changed);
+
+  const saveFromMcp = async (key, value) => {
+    await updateFileContentInEditor({ key, value });
+    await save("saved");
+  };
+
   const beautifyContent = (path, content) => {
     if (path.endsWith(".html")) return html_beautify(content);
     if (path.endsWith(".css")) return css_beautify(content);
     if (path.endsWith(".js")) return js_beautify(content);
     return content;
   };
+
+  const wrapHTMLContentToBody = useCallback(
+    (content) =>
+      // html_beautify(
+        `
+                  <body ${Object.entries(
+                    encodeAttributes(editor
+                      .getWrapper()
+                      .getAttributes({ noClass: false, noStyle: false })),
+                  )
+                    .map(
+                      ([key, value]) =>
+                        `${key}="${(value)}"`,
+                    )
+                    .join(" ")}>
+                    ${content}
+                  </body>
+                `,
+      // ),
+    [editor],
+  );
 
   // --- NORMAL MODE INITIALIZATION ---
   useNormal(async () => {
@@ -131,8 +167,10 @@ export const CodeManagerSharedModal = () => {
           if (isHtmlEditorContent) {
             return [
               "html",
-              html_beautify(
-                editor.getWrapper().getInnerHTML({ withProps: true }),
+              wrapHTMLContentToBody(
+                editor
+                  .getWrapper()
+                  .getInnerHTML({ withProps: true, altQuoteAttr: false }),
               ),
             ];
           }
@@ -192,9 +230,11 @@ export const CodeManagerSharedModal = () => {
       ),
     );
 
-    setFilesData({
-      html: html_beautify(
-        editor.getWrapper().getInnerHTML({ withProps: true }),
+    const loaded = {
+      html: wrapHTMLContentToBody(
+        editor
+          .getWrapper()
+          .getInnerHTML({ withProps: true, altQuoteAttr: false }),
       ),
       css: css_beautify(
         editor.getCss({
@@ -207,10 +247,14 @@ export const CodeManagerSharedModal = () => {
       js: filesWithContent["js"] || "",
       globalCss: filesWithContent["globalCss"] || "",
       globalJs: filesWithContent["globalJs"] || "",
-    });
+    };
+    filesDataRef.current = loaded;
+    setFilesData(loaded);
   }, [currentPageName, editor]);
 
   const updateFileContentInEditor = async ({ key, value }) => {
+    filesDataRef.current = { ...filesDataRef.current, [key]: value };
+    changedRef.current = { ...changedRef.current, [key]: true };
     setFilesData((prev) => ({
       ...prev,
       [key]: value,
@@ -223,6 +267,10 @@ export const CodeManagerSharedModal = () => {
   };
 
   const save = async (save_state = "saved") => {
+    // Use refs so an MCP save hook sees the value it just wrote into Monaco,
+    // not a stale React closure. UI-triggered saves use the same source.
+    const filesData = filesDataRef.current;
+    const changed = changedRef.current;
     // --- WORDPRESS MODE SAVE ---
     await doInWordpressAsync(async () => {
       setDisabled(true);
@@ -230,14 +278,31 @@ export const CodeManagerSharedModal = () => {
 
       try {
         const clone = { ...filesData };
+        const parsedContent = await callWorkerCommand(
+          infinitelyWorker,
+          "parseHtmlPage",
+          {
+            html: clone.html,
+          },
+        );
+
+        // clone.html = parsedContent.bodyContent;
+
         const parsedHtml = editor?.Parser.parseHtml(filesData.html, {
           allowScripts: true,
+          keepEmptyTextNodes: false,
+          allowUnsafeAttr: true,
+          allowUnsafeAttrValue: true,
         });
+
         if (parsedHtml) {
           clone.html = normalizeComponentsTree(parsedHtml.html);
         }
 
         const wp_post = getWpPageConfig();
+        /**
+         * @type {import("@/helpers/types").SaveCodeRequest}
+         */
         const objWillBeSaved = {
           projectId,
           post_id: wp_post.id,
@@ -245,6 +310,15 @@ export const CodeManagerSharedModal = () => {
             html: clone.html,
             css: clone.css,
             js: clone.js,
+            bodyAttributes: parsedContent.bodyAttributes,
+          },
+          helmet: {
+            author: parsedContent.author,
+            title: parsedContent.pageTitle,
+            description: parsedContent.description,
+            keywords: parsedContent.keywords,
+            customMetaTags: parsedContent.customMetaTags,
+            logo: parsedContent.siteIcon,
           },
           global: {
             js: filesData.globalJs,
@@ -303,6 +377,7 @@ export const CodeManagerSharedModal = () => {
 
         console.log("res from save code: ", res);
         console.log("res from OPFS: ", opfsRes, files);
+
         wp_preview_bc.postMessage({
           props: {
             url: wp_post.link,
@@ -356,18 +431,6 @@ export const CodeManagerSharedModal = () => {
               },
             );
 
-            // const response = await new Promise((res) => {
-            //   workerCallbackMaker(
-            //     infinitelyWorker,
-            //     "parseHTMLAndRaplceSymbols",
-            //     res,
-            //   );
-            //   infinitelyWorker.postMessage({
-            //     command: "parseHTMLAndRaplceSymbols",
-            //     props: { pageName: currentPageName, projectId },
-            //   });
-            // });
-
             if (
               response.done &&
               isPlainObject(response.symbols) &&
@@ -381,25 +444,51 @@ export const CodeManagerSharedModal = () => {
                   cssCode: filesData.css,
                 },
               );
-              //   await new Promise((res) => {
-              //     workerCallbackMaker(
-              //       infinitelyWorker,
-              //       "updateSymbolsStylesFiles",
-              //       res,
-              //     );
-              //     infinitelyWorker.postMessage({
-              //       command: "updateSymbolsStylesFiles",
-              //       props: {
-              //         symbols: response.symbols,
-              //         cssCode: filesData.css,
-              //       },
-              //     });
-              //   });
+            }
+          }
+
+          if (key === "html") {
+            filesData[key] = (filesData[key]);
+
+            console.log('html : ', filesData[key]);
+            
+            const response = await callWorkerCommand(
+              infinitelyWorker,
+              "parseHtmlPage",
+              {
+                html: filesData[key],
+              },
+            );
+
+            if (isPlainObject(response)) {
+              // filesData[key] = response.bodyContent;
+              const projectData = await getProjectData();
+              await db.projects.update(projectId, {
+                pages: {
+                  ...projectData.pages,
+                  [currentPageName]: {
+                    ...projectData.pages[currentPageName],
+                    bodyAttributes: response.bodyAttributes,
+                    helmet: {
+                      ...projectData.pages[currentPageName].helmet,
+                      author: response.author,
+                      keywords: response.keywords,
+                      description: response.description,
+                      title: response.pageTitle,
+                      customMetaTags: response.customMetaTagsAsString,
+                      robots: response.metaTags.find(
+                        (metaTag) => metaTag.name === "robots",
+                      )?.outerHTML,
+                    },
+                  },
+                },
+              });
             }
           }
 
           // Handle real time saving (Preserved from original logic)
           // if (key === 'html') { ... }
+
           // if (key === 'css' && !isHtmlUpdated) { ... }
 
           const fileWriteRes = await callWorkerCommand(
@@ -410,16 +499,6 @@ export const CodeManagerSharedModal = () => {
             },
           );
 
-          //   await new Promise((res) => {
-          //     workerCallbackMaker(infinitelyWorker, "writeFilesToOPFS", res);
-          //     infinitelyWorker.postMessage({
-          //       command: "writeFilesToOPFS",
-          //       props: {
-          //         files: [{ path: root, content: filesData[key] }],
-          //       },
-          //     });
-          //   });
-
           if (fileWriteRes?.roots?.includes?.(root) && fileWriteRes?.done) {
             newChange[key] = false;
           }
@@ -427,20 +506,6 @@ export const CodeManagerSharedModal = () => {
 
         setChanged(newChange);
         setReloaderKey(createUUID());
-        // editor?.clearDirtyCount();
-
-        // let totalHTMLAndCssSize = [
-        //   new Blob([filesData.html], { type: "text/html" }),
-        //   new Blob([filesData.css], { type: "text/css" }),
-        // ]
-        //   .map((file) => file.size)
-        //   .reduce((prev, current) => (prev += current), 0);
-
-        //   if (toMB(totalHTMLAndCssSize, 2) <= 0.25) {
-        //     editor?.load();
-        //   } else {
-        //     reloadRequiredInstance.emit(InfinitelyEvents.editor.require, { state: true });
-        //   }
 
         emitChange();
 
@@ -455,6 +520,26 @@ export const CodeManagerSharedModal = () => {
         setDisabled(false);
       }
     });
+    function normalizeHTML(html) {
+      const template = document.createElement("template");
+
+      template.innerHTML = html;
+
+      return template.innerHTML;
+    }
+    console.log(
+      "editor parser",
+      `<section><div  >hello</div></section>`,
+      parseDocument(`<section><div lol=" mama="kaka" " >hello</div></section>` , {
+
+      }),
+      editor?.Parser.parseHtml(`<section><div  >hello</div></section>`, {
+        allowScripts: true,
+        keepEmptyTextNodes: false,
+        allowUnsafeAttr: true,
+        allowUnsafeAttrValue: true,
+      }),
+    );
   };
 
   return (
@@ -474,6 +559,9 @@ export const CodeManagerSharedModal = () => {
             content: (
               <CodeEditor
                 key={`1-${reloaderKey}`}
+                mcpEditorId="codeManager.html"
+                mcpEditorLabel="Code manager HTML"
+                mcpEditorSave={(value) => saveFromMcp("html", value)}
                 props={{
                   language: "html",
                   value: filesData.html,
@@ -488,6 +576,9 @@ export const CodeManagerSharedModal = () => {
             content: (
               <CodeEditor
                 key={`2-${reloaderKey}`}
+                mcpEditorId="codeManager.localCss"
+                mcpEditorLabel="Code manager local.css"
+                mcpEditorSave={(value) => saveFromMcp("css", value)}
                 props={{
                   language: "css",
                   value: filesData.css,
@@ -502,6 +593,11 @@ export const CodeManagerSharedModal = () => {
             content: (
               <CodeEditor
                 key={`3-${reloaderKey}`}
+                mcpEditorId="codeManager.localJs"
+                mcpEditorLabel="Code manager local.js"
+                mcpEditorSave={(value) => saveFromMcp("js", value)}
+                // allowCmdsContext
+                allowRestAPIModelsContext
                 props={{
                   language: "javascript",
                   value: filesData.js,
@@ -516,6 +612,9 @@ export const CodeManagerSharedModal = () => {
             content: (
               <CodeEditor
                 key={`4-${reloaderKey}`}
+                mcpEditorId="codeManager.globalCss"
+                mcpEditorLabel="Code manager global.css"
+                mcpEditorSave={(value) => saveFromMcp("globalCss", value)}
                 props={{
                   language: "css",
                   value: filesData.globalCss,
@@ -530,6 +629,10 @@ export const CodeManagerSharedModal = () => {
             content: (
               <CodeEditor
                 key={`5-${reloaderKey}`}
+                mcpEditorId="codeManager.globalJs"
+                mcpEditorLabel="Code manager global.js"
+                mcpEditorSave={(value) => saveFromMcp("globalJs", value)}
+                allowRestAPIModelsContext
                 props={{
                   language: "javascript",
                   value: filesData.globalJs,

@@ -210,11 +210,14 @@ export const SettingsModal = () => {
         };
 
         try {
-          doInNormal(() => emitChange(value , true));
+          doInNormal(() => emitChange(value, true));
           await doInWordpressAsync(async () => {
-           const res = await wp_save_editor_scripts();
-           console.log("wp_save_editor_scripts res: ", res);
-           emitChange(value , res);
+            const res = await wp_save_editor_scripts({
+              ...projectSettings,
+              [key]: value,
+            });
+            console.log("wp_save_editor_scripts res: ", res);
+            emitChange(value, res);
           });
         } catch (error) {
           emitChange(!value);

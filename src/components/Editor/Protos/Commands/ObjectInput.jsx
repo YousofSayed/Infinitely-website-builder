@@ -8,6 +8,8 @@ import { Select } from "@/components/Editor/Protos/Select";
 import { SmallButton } from "@/components/Editor/Protos/SmallButton";
 import React, { useState } from "react";
 import { useRecoilValue } from "recoil";
+import { ShowIf } from "@/components/ShowIf";
+import { FitTitle } from "@/components/Editor/Protos/FitTitle";
 
 export const ObjectInput = ({
   obj = {},
@@ -16,6 +18,7 @@ export const ObjectInput = ({
   onDelete = (ev, key, value) => {},
   keywords = [],
   isRelative = false,
+  title = "",
 }) => {
   //   const [obj, setObj] = useState({
   //     name: "yousef",
@@ -30,7 +33,7 @@ export const ObjectInput = ({
 
   return (
     <main className="w-full flex flex-col gap-2 ">
-      <header className="relative w-full flex gap-2">
+      <header className="relative w-full flex gap-2 ">
         <section className="w-full flex gap-2 text-white font-bold justify-between ">
           <Input
             value={key}
@@ -78,7 +81,7 @@ export const ObjectInput = ({
         <SmallButton
           className="shrink-0 bg-surface-secondary"
           onClick={(ev) => {
-            onAddClick(ev, key, value);
+            onAddClick(ev, key, value.trim());
             setKey("");
             setValue("");
           }}
@@ -88,14 +91,18 @@ export const ObjectInput = ({
       </header>
 
       {!!Object.keys(obj).length && (
-        <DetailsNormal label={'data'} className="flex flex-col gap-2 w-full px-1 py-2 border-[2px] rounded-lg border-blue-600 bg-gray-950">
+        // <DetailsNormal label={'data'} className="flex flex-col gap-2 w-full px-1 py-2 border-[2px] rounded-lg border-blue-600 bg-gray-950">
+        <div className="border-border-default bg-surface-secondary rounded-lg p-1 ">
+          <ShowIf condition={title}>
+            <FitTitle>{title}</FitTitle>
+          </ShowIf>
           {Object.keys(obj).map((propKey, i) => {
             return (
               <li
                 key={i}
                 className="flex gap-2 text-white px-1 font-bold relative"
               >
-                <p className="w-full flex items-center overflow-auto text-nowrap bg-surface-secondary p-2 rounded-lg text-slate-300">
+                <p className="w-full flex items-center overflow-auto text-nowrap bg-surface-tertiary p-2 rounded-lg text-slate-300">
                   {propKey}
                 </p>
                 <span className="self-center">:</span>
@@ -106,13 +113,14 @@ export const ObjectInput = ({
                   codeProps={{
                     value: obj[propKey],
                     onChange(value) {
-                      setObject({ ...obj, [propKey]: value });
+                      setObject({ ...obj, [propKey]: value?.trim?.() });
                     },
                   }}
                   keywords={[...hsZoo, ...vars]}
-                  inputClassName=""
+                  inputClassName="bg-surface-tertiary"
                   value={obj[propKey]}
-                  className="p-[2px] px-[2px] bg-surface-secondary"
+                  
+                  className="p-[2px] px-[2px] bg-surface-tertiary"
                 >
                   {obj[propKey]}
                 </Select>
@@ -120,14 +128,15 @@ export const ObjectInput = ({
                   onClick={(ev) => {
                     onDelete(ev, propKey, obj[propKey]);
                   }}
-                  className="shrink-0 bg-surface-secondary shadow-[unset] "
+                  className="shrink-0 bg-surface-tertiary shadow-[unset] "
                 >
                   {Icons.delete("white")}
                 </SmallButton>
               </li>
             );
-          })}
-        </DetailsNormal>
+          })}{" "}
+        </div>
+        // {/* </DetailsNormal> */}
       )}
     </main>
   );
